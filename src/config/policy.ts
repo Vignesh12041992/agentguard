@@ -1,30 +1,112 @@
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { z } from 'zod';
 
+const host = z
+  .string()
+  .min(1)
+  .transform((value) => normalizeHost(value));
+
+const SecretSchema = z
+  .object({
+    dummy: z.string().min(8).regex(/^[A-Za-z0-9_-]+$/, 'use letters, digits, _ or - only'),
+    targetHost: host,
+    targetPort: z.number().int().default(443),
+    source: z.enum(['keyring', 'env']).default('keyring'),
+    keyringService: z.string().default('agentguard'),
+    keyringAccount: z.string().optional(),
+    envVar: z.string().optional(),
+    agentEnv: z.array(z.string()).default([]),
+    /** Make `git` present the dummy for this host (only under `agentguard run`/`env`). */
+    gitCredential: z.boolean().default(false),
+  })
+  .refine((s) => (s.source === 'keyring' ? !!s.keyringAccount : !!s.envVar), {
+    message: 'keyring secrets need keyringAccount; env secrets need envVar',
+  });
+
+const regex = z.string().refine((value) => {
+  try {
+    new RegExp(value);
+    return true;
+  } catch {
+    return false;
+  }
+}, 'invalid regular expression');
+
 export const PolicySchema = z.object({
   proxy: z.object({
-    port: z.number().default(8899),
-    allowlist: z.array(z.string()),
+    host: z.string().default('127.0.0.1'),
+    port: z.number().int().default(8899),
+    allowlist: z.array(host),
+    passthrough: z.array(host).default([]),
   }),
-  secrets: z.array(
-    z.object({
-      dummy: z.string(),
-      targetHost: z.string(),
-      keyringService: z.string(),
-      keyringAccount: z.string(),
-    })
-  ),
-  honeyTokens: z.array(z.string()).default([]),
+  secrets: z.array(SecretSchema).default([]),
+  honeyTokens: z.array(z.string().min(8)).default([]),
   firewall: z.object({
-    blockedCommands: z.array(z.string()),
-    blockedPaths: z.array(z.string()),
+    blockedCommands: z.array(z.string().min(1)).default([]),
+    blockedCommandPatterns: z.array(regex).default([]),
+    blockedPaths: z.array(z.string().min(1)).default([]),
+    protectedPaths: z.array(z.string().min(1)).default([]),
   }),
 });
 
 export type AgentGuardPolicy = z.infer<typeof PolicySchema>;
+export type SecretRule = AgentGuardPolicy['secrets'][number];
 
-export function loadPolicy(filePath = 'agentguard.yaml'): AgentGuardPolicy {
+/** Accepts "github.com" or "https://github.com/x" and returns "github.com". */
+export function normalizeHost(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.$/, '');
+}
+
+export function hostMatches(hostname: string, patterns: string[]): boolean {
+  const h = normalizeHost(hostname);
+  return patterns.some((p) => (p.startsWith('*.') ? h.endsWith(p.slice(1)) : h === p));
+}
+
+export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/**
+ * Find the policy file. An explicit path or AGENTGUARD_POLICY always wins;
+ * otherwise the first existing file in `searchDirs` is used.
+ */
+export function findPolicyFile(
+  explicit?: string,
+  searchDirs: string[] = [process.cwd(), path.join(os.homedir(), '.agentguard')],
+): string {
+  const chosen = explicit ?? process.env.AGENTGUARD_POLICY;
+  if (chosen) return path.resolve(chosen);
+  for (const dir of searchDirs) {
+    const candidate = path.join(dir, 'agentguard.yaml');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  throw new Error(`No agentguard.yaml found in: ${searchDirs.join(', ')}`);
+}
+
+export function loadPolicy(filePath: string = findPolicyFile()): AgentGuardPolicy {
   const raw = fs.readFileSync(filePath, 'utf-8');
   return PolicySchema.parse(YAML.parse(raw));
+}
+
+export interface Paths {
+  policyFile: string;
+  certDir: string;
+  stateDir: string;
+}
+
+export function resolvePaths(policyFile: string): Paths {
+  const base = path.dirname(policyFile);
+  return {
+    policyFile,
+    certDir: path.resolve(process.env.AGENTGUARD_CERT_DIR ?? path.join(base, 'certs')),
+    stateDir: path.resolve(process.env.AGENTGUARD_STATE_DIR ?? path.join(base, '.agentguard')),
+  };
 }

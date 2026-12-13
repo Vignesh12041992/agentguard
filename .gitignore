@@ -1,0 +1,9 @@
+node_modules/
+dist/
+# CA private key and runtime state - never commit
+certs/
+.agentguard/
+.env
+.env.*
+!.env.example
+*.log

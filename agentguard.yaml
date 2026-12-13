@@ -1,0 +1,66 @@
+# AgentGuard policy. Restart `agentguard start` after editing.
+proxy:
+  host: "127.0.0.1"        # keep loopback unless running inside Docker
+  port: 8899
+  # Hosts the agent may reach (host names; "*.example.com" matches subdomains).
+  allowlist:
+    - "github.com"
+    - "api.github.com"
+    - "codeload.github.com"
+    - "objects.githubusercontent.com"
+    - "registry.npmjs.org"
+  # Allowed, but tunnelled WITHOUT inspection. Use for the model API: your
+  # conversation (which may quote this file) must not trip the honey token.
+  passthrough:
+    - "api.anthropic.com"
+    - "platform.claude.com"
+    - "claude.ai"
+
+# The agent only ever sees `dummy`. The proxy swaps in the real value, only for
+# HTTPS requests to `targetHost`.
+secrets:
+  - dummy: "ag_dummy_github_token"
+    targetHost: "api.github.com"
+    source: keyring            # keyring | env
+    keyringService: "agentguard"
+    keyringAccount: "GITHUB_TOKEN"
+    agentEnv: ["GITHUB_TOKEN", "GH_TOKEN"]
+  - dummy: "ag_dummy_github_token"
+    targetHost: "github.com"   # git over HTTPS
+    gitCredential: true
+    source: keyring
+    keyringService: "agentguard"
+    keyringAccount: "GITHUB_TOKEN"
+
+# Fake credentials. Plant them where a rogue agent might look; any attempt to
+# send one locks AgentGuard until you run `agentguard unlock`.
+honeyTokens:
+  - "AKIA_HONEY_9988776655"
+
+firewall:
+  # Case-insensitive substrings.
+  blockedCommands:
+    - "del /s /q"
+    - "rmdir /s /q"
+    - "git reset --hard"
+  # Case-insensitive regular expressions.
+  blockedCommandPatterns:
+    - '\brm\s+(-\S+\s+)*(-\w*r\w*f|-\w*f\w*r)'             # rm -rf, rm -fr
+    - '\brm\b(?=.*\s(-r\b|--recursive))(?=.*\s(-f\b|--force))'  # rm -r -f
+    - '\bgit\s+push\b.*\s(--force\b(?!-)|-f\b)'            # force push
+    - '\bremove-item\b(?=.*-recurse)(?=.*-force)'          # PowerShell
+  # No reads or writes. ".env" also covers ".env.local", but not ".env.example".
+  blockedPaths:
+    - ".env"
+    - ".aws"
+    - ".ssh"
+    - "certs/ca.key"
+  # Readable, but the agent cannot change them (it must not edit its own guard).
+  protectedPaths:
+    - "agentguard.yaml"
+    - ".claude/settings.json"
+    - ".claude/settings.local.json"
+    - ".agentguard"
+    - "bin/agentguard-hook.mjs"
+    - "dist/firewall"
+    - "dist/config"

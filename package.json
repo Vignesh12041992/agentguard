@@ -1,0 +1,43 @@
+{
+  "name": "agentguard",
+  "version": "0.1.0",
+  "description": "Zero-trust egress and policy proxy for AI coding agents",
+  "type": "module",
+  "bin": {
+    "agentguard": "bin/agentguard.mjs",
+    "agentguard-hook": "bin/agentguard-hook.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "agentguard.yaml",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "start": "node bin/agentguard.mjs start",
+    "dev": "tsx src/index.ts start",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.2",
+    "cross-spawn": "^7.1.2",
+    "mockttp": "~4.7.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9"
+  },
+  "overrides": {
+    "basic-ftp": "^6.2.6"
+  }
+}
