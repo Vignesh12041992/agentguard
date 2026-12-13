@@ -1,0 +1,62 @@
+{
+  "name": "agentguard-proxy",
+  "version": "0.1.0",
+  "description": "Zero-trust egress and policy proxy for AI coding agents",
+  "type": "module",
+  "bin": {
+    "agentguard-proxy": "bin/agentguard-proxy.mjs",
+    "agentguard-hook": "bin/agentguard-hook.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "examples",
+    "agentguard.yaml",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "start": "node bin/agentguard-proxy.mjs start",
+    "dev": "tsx src/index.ts start",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node test/run.mjs",
+    "prepublishOnly": "npm test"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.2",
+    "cross-spawn": "^7.1.2",
+    "mockttp": "~4.7.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9"
+  },
+  "overrides": {
+    "basic-ftp": "^6.2.6"
+  },
+  "license": "Apache-2.0",
+  "author": "Vignesh S",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Vignesh12041992/agentguard.git"
+  },
+  "homepage": "https://github.com/Vignesh12041992/agentguard#readme",
+  "bugs": "https://github.com/Vignesh12041992/agentguard/issues",
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "mcp",
+    "security",
+    "egress-proxy",
+    "secrets",
+    "zero-trust"
+  ]
+}

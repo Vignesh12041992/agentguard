@@ -1,0 +1,47 @@
+# The agent container sits on an internal network with NO route to the internet.
+# Its only way out is AgentGuard, so unsetting HTTP_PROXY gets it nowhere.
+services:
+  agentguard:
+    build: .
+    command: ["start", "--policy", "/config/agentguard.yaml"]
+    environment:
+      AGENTGUARD_SECRET_GITHUB_TOKEN: ${AGENTGUARD_SECRET_GITHUB_TOKEN:-}
+    volumes:
+      - ./docker/agentguard.yaml:/config/agentguard.yaml:ro
+      - ca-private:/data/certs      # holds ca.key - never mounted into the agent
+      - ca-public:/data/public
+      - state:/data/state
+    networks: [sandbox, egress]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/data/public/bundle.pem"]
+      interval: 2s
+      retries: 30
+
+  # Example agent. Replace the image with yours (Claude Code, custom agent, ...).
+  agent:
+    image: curlimages/curl:8.11.1
+    command: ["sleep", "infinity"]
+    depends_on:
+      agentguard:
+        condition: service_healthy
+    environment:
+      HTTP_PROXY: http://agentguard:8899
+      HTTPS_PROXY: http://agentguard:8899
+      http_proxy: http://agentguard:8899
+      NODE_EXTRA_CA_CERTS: /ca/ca.pem
+      SSL_CERT_FILE: /ca/bundle.pem
+      CURL_CA_BUNDLE: /ca/bundle.pem
+      GITHUB_TOKEN: ag_dummy_github_token
+    volumes:
+      - ca-public:/ca:ro
+    networks: [sandbox]
+
+networks:
+  sandbox:
+    internal: true
+  egress: {}
+
+volumes:
+  ca-private:
+  ca-public:
+  state:

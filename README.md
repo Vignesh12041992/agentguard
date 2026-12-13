@@ -1,0 +1,241 @@
+# AgentGuard
+
+A lightweight, zero-trust egress and policy proxy for AI coding agents (Claude Code, Devin, custom agents), written in TypeScript.
+
+Your agent gets a **dummy** token. AgentGuard swaps in the real one on the way out, only for the host it belongs to, and removes it from the response on the way back.
+
+> **Status: v0.1, early.** It reduces accidents and raises the cost of misuse. It is not a sandbox. Read [Security model](#security-model) before relying on it.
+
+## How it works
+
+```
+Claude Code / Devin / custom agent
+   |  dummy keys + HTTPS_PROXY            |  tool calls          |  MCP (stdio)
+   v                                      v                      v
+ Egress proxy                          PreToolUse hook        MCP wrapper
+   1. honey-token tripwire                blocks commands        blocks tool calls
+   2. host allowlist                      and file paths         and scrubs replies
+   3. secret injection + scrubbing
+   |  real token, HTTPS only
+   v
+GitHub API / internal services
+```
+
+All three read the same `agentguard.yaml` and share one lockdown state.
+
+| Layer | What it does | Works with |
+| --- | --- | --- |
+| Egress proxy | Allowlist, secret injection, response scrubbing, honey tokens | Anything that honours `HTTPS_PROXY` and can trust a custom CA |
+| Claude Code hook | Blocks destructive commands, sensitive paths, edits to the guard itself | Claude Code |
+| MCP wrapper | Same path, command and honey checks on `tools/call`; scrubs replies | Any stdio MCP client |
+| Docker mode | Removes every other route to the internet | Any containerised agent |
+
+## Requirements
+
+- Node.js 22.15 or newer
+- Windows, macOS or Linux. Secrets go in Windows Credential Manager, macOS Keychain or Linux Secret Service. On headless Linux or in containers, use `source: env`.
+- Docker (optional, for enforced isolation)
+
+## Quick start with npx
+
+> Available once the package is published to npm (see [Releasing](#releasing)). It is named `agentguard-proxy` because npm already has an `agent-guard` package and rejects look-alike names.
+
+In your project folder:
+
+```bash
+npx agentguard-proxy init                       # agentguard.yaml + local CA
+npx agentguard-proxy secret set GITHUB_TOKEN
+npx agentguard-proxy start                      # leave running
+npx agentguard-proxy run -- claude              # second terminal
+```
+
+`init` git-ignores the generated `certs/` folder. For the Claude Code hook, install globally (`npm i -g agentguard-proxy`) so its path stays stable, then point the hook at `<npm root -g>/agentguard-proxy/bin/agentguard-hook.mjs` as shown under [Claude Code hook](#claude-code-hook).
+
+## Quick start from source
+
+```bash
+git clone https://github.com/Vignesh12041992/agentguard
+cd agentguard
+npm install                                        # also builds dist/
+node bin/agentguard-proxy.mjs init                       # creates the local root CA
+node bin/agentguard-proxy.mjs secret set GITHUB_TOKEN    # hidden prompt
+node bin/agentguard-proxy.mjs start                      # leave running
+```
+
+In a second terminal:
+
+```bash
+node bin/agentguard-proxy.mjs run -- claude
+```
+
+`run` sets the proxy, CA and dummy-token variables for that process only. `npm link` lets you type `agentguard-proxy` instead of `node bin/agentguard-proxy.mjs`.
+
+Full walkthrough with expected output: [docs/TESTING.md](docs/TESTING.md).
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `init` | Create `agentguard.yaml` (if missing) and the root CA |
+| `start` | Run the egress proxy |
+| `run -- <cmd>` | Run an agent or tool behind the proxy |
+| `env [bash\|powershell]` | Print the variables to set in your own shell |
+| `secret set\|delete <ACCOUNT>` | Manage keychain secrets |
+| `mcp -- <cmd>` | Wrap a stdio MCP server |
+| `status` | Policy file, proxy, lockdown and secret availability |
+| `unlock` | Clear a honey-token lockdown |
+
+Every command accepts `--policy <file>`. Without it: `AGENTGUARD_POLICY`, then `./agentguard.yaml`, then `~/.agentguard/agentguard.yaml`.
+
+## Configuration
+
+`agentguard.yaml` is commented inline.
+
+| Key | Meaning |
+| --- | --- |
+| `proxy.host`, `proxy.port` | Listen address. Default `127.0.0.1:8899` |
+| `proxy.allowlist` | Reachable hosts. `*.example.com` matches subdomains |
+| `proxy.upstreamCAs` | PEM files of private CAs to trust for upstream servers. Applies to all upstream hosts |
+| `proxy.passthrough` | Reachable but **not inspected** (model API) |
+| `secrets[]` | `dummy`, `targetHost`, `targetPort` (443), `source` (`keyring`/`env`), `keyringService`, `keyringAccount`, `envVar`, `agentEnv`, `gitCredential` |
+| `honeyTokens[]` | Fake credentials that trigger lockdown |
+| `firewall.blockedCommands` | Forbidden substrings |
+| `firewall.blockedCommandPatterns` | Forbidden regular expressions |
+| `firewall.blockedPaths` | No read or write |
+| `firewall.protectedPaths` | Read-only to the agent |
+
+Environment overrides: `AGENTGUARD_POLICY`, `AGENTGUARD_HOST`, `AGENTGUARD_CERT_DIR`, `AGENTGUARD_STATE_DIR`, `AGENTGUARD_PUBLIC_DIR`, `AGENTGUARD_PROXY_URL`. An `envVar` secret can also come from `<envVar>_FILE` (Docker or Kubernetes secrets).
+
+## Claude Code hook
+
+`.claude/settings.json` in this repo runs `bin/agentguard-hook.mjs` before every tool call. It fails closed: if it cannot load or parse its policy, the call is blocked.
+
+- **Run `npm install` before opening Claude Code here**, otherwise every tool call is blocked.
+- While the hook is active, Claude cannot edit `agentguard.yaml` or `.claude/settings.json`. Edit those yourself.
+
+**Use it in another project:** add this to that project's `.claude/settings.json` (or `~/.claude/settings.json` for all projects), with the path to your clone:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["/absolute/path/to/agentguard/bin/agentguard-hook.mjs"],
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hook uses that project's `agentguard.yaml` if it has one, otherwise the one in the AgentGuard folder. `onFailure` needs Claude Code 2.1.295 or newer.
+
+## MCP wrapper
+
+Put AgentGuard in front of a stdio server in your MCP config:
+
+```json
+{
+  "mcpServers": {
+    "files": {
+      "command": "node",
+      "args": [
+        "/path/to/agentguard/bin/agentguard-proxy.mjs", "mcp",
+        "--policy", "/path/to/agentguard.yaml",
+        "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."
+      ]
+    }
+  }
+}
+```
+
+Remote (HTTP) MCP servers are not wrapped. Route them through the egress proxy and allowlist their hosts.
+
+## Docker (enforced mode)
+
+```bash
+export AGENTGUARD_SECRET_GITHUB_TOKEN=...   # PowerShell: $env:AGENTGUARD_SECRET_GITHUB_TOKEN = '...'
+docker compose up -d --build
+docker compose exec agent curl https://api.github.com/user -H "Authorization: Bearer ag_dummy_github_token"
+```
+
+The agent container is on an internal network, so AgentGuard is its only way out. Replace the sample `agent` service with your own image; it needs to trust `/ca/bundle.pem`. The policy is [docker/agentguard.yaml](docker/agentguard.yaml). The agent container never sees `ca.key` or the real token.
+
+Unlock: `docker compose exec agentguard node bin/agentguard-proxy.mjs unlock --policy /config/agentguard.yaml`
+
+## OpenBao demo
+
+[examples/openbao](examples/openbao/README.md) runs OpenBao, AgentGuard and a sample agent together: the agent reads a secret while holding only a dummy token.
+
+## Security model
+
+**What it helps with:** an agent that runs a destructive command by mistake, reads a credential file, pastes a planted secret into a request, or calls an unexpected host.
+
+**What it does not do:**
+
+- **Local mode is cooperative.** A process can unset `HTTPS_PROXY` and connect directly. An agent running as your user can also read your keychain with its own code. Use Docker mode when that matters.
+- **The hook matches patterns.** A script file, string concatenation or encoding can get past it. A search over a whole folder can still surface lines from a `.env` file.
+- **Allowed hosts can receive data.** An agent with access to `github.com` can push whatever it can read. Use a fine-grained token with the minimum scope.
+- **Passthrough hosts are not inspected**, including by the honey-token check and lockdown.
+- **Honey tokens are matched literally** (plus HTTP Basic decoding). Re-encoded values are not detected.
+- **AWS is not supported yet.** SigV4 signs requests with the secret key, so swapping a header cannot work; it needs re-signing. STS and OpenBao/Vault secret providers are not implemented. OpenBao works as a protected destination (see the demo), not yet as a place AgentGuard reads secrets from.
+- A corporate upstream proxy is not supported yet: AgentGuard connects to the internet directly.
+- WebSockets are rejected. MCP over SSE/HTTP is not wrapped. Responses from secret hosts are buffered in memory.
+
+**Your CA key** (`certs/ca.key`) can impersonate any site to anything that trusts it. It is git-ignored. Do not commit or share it, and avoid adding the CA to your system trust store unless a tool requires it.
+
+## Project layout
+
+```
+agentguard/
+  certs/                  local root CA (generated, git-ignored)
+  src/
+    config/policy.ts      Zod schema and YAML loader
+    config/lockdown.ts    shared lockdown state
+    secrets/vault.ts      keychain and env secret providers
+    proxy/egress-proxy.ts HTTPS MITM proxy and secret injector
+    firewall/rules.ts     checks shared by hook and MCP wrapper
+    firewall/mcp-proxy.ts stdio MCP wrapper
+    firewall/hook-guard.ts Claude Code PreToolUse hook
+    index.ts              CLI entrypoint
+  bin/                    launchers
+  docker/                 container policy
+  examples/openbao/       end-to-end demo
+  test/                   unit and end-to-end tests
+  agentguard.yaml         policy and secret mapping
+```
+
+## Development
+
+```bash
+npm test         # build + all tests (needs curl and git on PATH)
+npm run dev      # run the proxy from source
+```
+
+Rebuild with `npm run build` after editing `src/`, because the launchers run `dist/`.
+
+## Releasing
+
+The first publish is manual, from your machine:
+
+```bash
+npm login
+npm publish --access public
+```
+
+Then, on npmjs.com, open the package settings and add this GitHub repository with workflow `release.yml` as a **trusted publisher**. After that, publishing a GitHub release runs [release.yml](.github/workflows/release.yml), with no stored token. Bump `version` in `package.json` first.
+
+## License
+
+[Apache 2.0](LICENSE)
+
+## Roadmap
+
+AWS SigV4 re-signing, STS and OpenBao secret providers, per-host method and path rules, remote MCP wrapping, an audit log.
