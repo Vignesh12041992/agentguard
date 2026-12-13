@@ -4,7 +4,7 @@ About 15 minutes. Commands are shown for **Windows PowerShell**; the bash form i
 
 ## 0. Prerequisites
 
-`node -v` shows 20 or newer. `git --version` and `curl.exe --version` work. Run everything from the repo folder.
+`node -v` shows 22.15 or newer. `git --version` and `curl.exe --version` work. Run everything from the repo folder.
 
 ## 1. Install and run the automated tests
 

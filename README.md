@@ -32,11 +32,26 @@ All three read the same `agentguard.yaml` and share one lockdown state.
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 22.15 or newer
 - Windows, macOS or Linux. Secrets go in Windows Credential Manager, macOS Keychain or Linux Secret Service. On headless Linux or in containers, use `source: env`.
 - Docker (optional, for enforced isolation)
 
-## Quick start
+## Quick start with npx
+
+> Available once the package is published to npm (see [Releasing](#releasing)). It is named `agentguard-proxy` because npm already has an `agent-guard` package and rejects look-alike names.
+
+In your project folder:
+
+```bash
+npx agentguard-proxy init                       # agentguard.yaml + local CA
+npx agentguard-proxy secret set GITHUB_TOKEN
+npx agentguard-proxy start                      # leave running
+npx agentguard-proxy run -- claude              # second terminal
+```
+
+`init` git-ignores the generated `certs/` folder. For the Claude Code hook, install globally (`npm i -g agentguard-proxy`) so its path stays stable, then point the hook at `<npm root -g>/agentguard-proxy/bin/agentguard-hook.mjs` as shown under [Claude Code hook](#claude-code-hook).
+
+## Quick start from source
 
 ```bash
 git clone https://github.com/Vignesh12041992/agentguard
@@ -200,6 +215,21 @@ npm run dev      # run the proxy from source
 
 Rebuild with `npm run build` after editing `src/`, because the launchers run `dist/`.
 
+## Releasing
+
+The first publish is manual, from your machine:
+
+```bash
+npm login
+npm publish --access public
+```
+
+Then, on npmjs.com, open the package settings and add this GitHub repository with workflow `release.yml` as a **trusted publisher**. After that, publishing a GitHub release runs [release.yml](.github/workflows/release.yml), with no stored token. Bump `version` in `package.json` first.
+
+## License
+
+[Apache 2.0](LICENSE)
+
 ## Roadmap
 
-AWS SigV4 re-signing, STS and Vault providers, per-host method and path rules, remote MCP wrapping, an audit log, and an npm release so `npx agentguard` works.
+AWS SigV4 re-signing, STS and Vault providers, per-host method and path rules, remote MCP wrapping, an audit log.

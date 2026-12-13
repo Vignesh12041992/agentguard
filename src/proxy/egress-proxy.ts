@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import * as mockttp from 'mockttp';
-import { isLockedDown, lockDown } from '../config/lockdown.js';
+import { ignoreInGit, isLockedDown, lockDown } from '../config/lockdown.js';
 import { AgentGuardPolicy, hostMatches, normalizeHost, Paths, SecretRule } from '../config/policy.js';
 import { resolveSecret } from '../secrets/vault.js';
 
@@ -14,6 +14,7 @@ export async function ensureCertificates(certDir: string) {
   const certPath = path.join(certDir, 'ca.pem');
   const bundlePath = path.join(certDir, 'bundle.pem');
   fs.mkdirSync(certDir, { recursive: true });
+  ignoreInGit(certDir);
 
   if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
     const ca = await mockttp.generateCACertificate({

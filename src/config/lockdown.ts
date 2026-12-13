@@ -8,8 +8,15 @@ export function isLockedDown(stateDir: string): boolean {
   return fs.existsSync(lockFile(stateDir));
 }
 
+/** Keep generated files (including the CA key) out of the user's repository. */
+export function ignoreInGit(dir: string): void {
+  const file = path.join(dir, '.gitignore');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, '*\n');
+}
+
 export function lockDown(stateDir: string, reason: string): void {
   fs.mkdirSync(stateDir, { recursive: true });
+  ignoreInGit(stateDir);
   fs.writeFileSync(lockFile(stateDir), `${new Date().toISOString()} ${reason}\n`, { flag: 'a' });
 }
 
