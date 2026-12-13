@@ -5,6 +5,7 @@ import * as mockttp from 'mockttp';
 import { ignoreInGit, isLockedDown, lockDown } from '../config/lockdown.js';
 import { AgentGuardPolicy, hostMatches, normalizeHost, Paths, SecretRule } from '../config/policy.js';
 import { resolveSecret } from '../secrets/vault.js';
+import { checkAccess } from './access.js';
 
 const REDACTED = '[REDACTED_BY_AGENTGUARD]';
 type Headers = Record<string, string | string[] | undefined>;
@@ -126,7 +127,15 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
       return block(403, 'Host header does not match the destination.');
     }
 
-    // 3. Blind secret injection (dummy -> real), only on the rule's own HTTPS host
+    // 3. Method and path rules (passthrough hosts are never inspected)
+    const bodyLength = (await req.body.getDecodedBuffer())?.length ?? req.body.buffer.length;
+    const refused = checkAccess({ method: req.method, url: req.url, headers: req.headers, bodyLength }, host, policy);
+    if (refused) {
+      console.warn(`[BLOCKED REQUEST] ${req.method} ${host}: ${refused}`);
+      return block(403, refused);
+    }
+
+    // 4. Blind secret injection (dummy -> real), only on the rule's own HTTPS host
     const headers: Headers = { ...req.headers };
     let changed = false;
     for (const rule of rulesFor(url)) {
@@ -144,7 +153,7 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     return changed ? { headers } : {};
   };
 
-  // 4. Response scrubber: real secrets must never come back to the agent
+  // 5. Response scrubber: real secrets must never come back to the agent
   const beforeResponse = async (res: mockttp.requestSteps.PassThroughResponse, req: mockttp.CompletedRequest) => {
     const secrets = rulesFor(new URL(req.url)).map(resolveSecret).filter((s): s is string => !!s);
     if (secrets.length === 0) return {};

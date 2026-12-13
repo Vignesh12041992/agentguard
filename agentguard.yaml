@@ -18,6 +18,21 @@ proxy:
     - "platform.claude.com"
     - "claude.ai"
 
+# What the agent may DO on a host. Hosts not listed here are read-only
+# (proxy.defaultMethods). `*` is one path segment, `**` is any number.
+access:
+  - host: "github.com"
+    allow:
+      - methods: [GET, HEAD]
+      - methods: [POST]            # needed for git clone and fetch
+        paths: ["/*/*/git-upload-pack"]
+  # Example: let the agent open pull requests on one repository.
+  # - host: "api.github.com"
+  #   allow:
+  #     - methods: [GET, HEAD]
+  #     - methods: [POST]
+  #       paths: ["/repos/YOUR_NAME/YOUR_REPO/pulls"]
+
 # The agent only ever sees `dummy`. The proxy swaps in the real value, only for
 # HTTPS requests to `targetHost`.
 secrets:

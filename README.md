@@ -96,6 +96,9 @@ Every command accepts `--policy <file>`. Without it: `AGENTGUARD_POLICY`, then `
 | `proxy.host`, `proxy.port` | Listen address. Default `127.0.0.1:8899` |
 | `proxy.allowlist` | Reachable hosts. `*.example.com` matches subdomains |
 | `proxy.upstreamCAs` | PEM files of private CAs to trust for upstream servers. Applies to all upstream hosts |
+| `proxy.defaultMethods` | Methods for hosts with no `access` entry. Default `GET, HEAD, OPTIONS` |
+| `proxy.maxUrlLength` | Longest URL accepted. Default 2048 |
+| `access[]` | Per-host `methods` and `paths` the agent may use. Replaces the default for that host |
 | `proxy.passthrough` | Reachable but **not inspected** (model API) |
 | `secrets[]` | `dummy`, `targetHost`, `targetPort` (443), `source` (`keyring`/`env`), `keyringService`, `keyringAccount`, `envVar`, `agentEnv`, `gitCredential` |
 | `honeyTokens[]` | Fake credentials that trigger lockdown |
@@ -105,6 +108,25 @@ Every command accepts `--policy <file>`. Without it: `AGENTGUARD_POLICY`, then `
 | `firewall.protectedPaths` | Read-only to the agent |
 
 Environment overrides: `AGENTGUARD_POLICY`, `AGENTGUARD_HOST`, `AGENTGUARD_CERT_DIR`, `AGENTGUARD_STATE_DIR`, `AGENTGUARD_PUBLIC_DIR`, `AGENTGUARD_PROXY_URL`. An `envVar` secret can also come from `<envVar>_FILE` (Docker or Kubernetes secrets).
+
+## Method and path rules
+
+The agent can read by default and cannot write. `git clone` and `fetch` work; `git push` is refused until you allow it:
+
+```yaml
+access:
+  - host: "github.com"
+    allow:
+      - methods: [GET, HEAD]
+      - methods: [POST]
+        paths:
+          - "/*/*/git-upload-pack"              # clone and fetch
+          - "/YOUR_NAME/YOUR_REPO.git/git-receive-pack"   # push to one repository
+```
+
+A blocked request is answered with `403`, naming the method and path, and logged as `[BLOCKED REQUEST]`.
+
+This narrows leaks but does not end them: data can still travel in the URL or headers of an allowed request (URL length is capped), and passthrough hosts are not checked.
 
 ## Claude Code hook
 
@@ -182,7 +204,7 @@ Unlock: `docker compose exec agentguard node bin/agentguard-proxy.mjs unlock --p
 
 - **Local mode is cooperative.** A process can unset `HTTPS_PROXY` and connect directly. An agent running as your user can also read your keychain with its own code. Use Docker mode when that matters.
 - **The hook matches patterns.** A script file, string concatenation or encoding can get past it. A search over a whole folder can still surface lines from a `.env` file.
-- **Allowed hosts can receive data.** An agent with access to `github.com` can push whatever it can read. Use a fine-grained token with the minimum scope.
+- **Allowed hosts can receive data.** Keep write rules narrow and use a fine-grained token with the minimum scope. Read requests can still smuggle small amounts of data in URLs and headers.
 - **Passthrough hosts are not inspected**, including by the honey-token check and lockdown.
 - **Honey tokens are matched literally** (plus HTTP Basic decoding). Re-encoded values are not detected.
 - **AWS is not supported yet.** SigV4 signs requests with the secret key, so swapping a header cannot work; it needs re-signing. STS and OpenBao/Vault secret providers are not implemented. OpenBao works as a protected destination (see the demo), not yet as a place AgentGuard reads secrets from.
@@ -238,4 +260,4 @@ Then, on npmjs.com, open the package settings and add this GitHub repository wit
 
 ## Roadmap
 
-AWS SigV4 re-signing, STS and OpenBao secret providers, per-host method and path rules, remote MCP wrapping, an audit log.
+AWS SigV4 re-signing, STS and OpenBao secret providers, remote MCP wrapping, an audit log.

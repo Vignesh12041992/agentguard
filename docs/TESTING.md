@@ -70,6 +70,14 @@ curl.exe --ssl-no-revoke --cacert certs\ca.pem https://example.com
 
 Expected: `AgentGuard: egress to example.com is blocked by policy.`
 
+## 7b. Read-only by default
+
+```powershell
+curl.exe --ssl-no-revoke --cacert certs\ca.pem -X POST https://api.github.com/gists -d "{}" -H "Authorization: Bearer $env:GITHUB_TOKEN"
+```
+
+Expected: `POST /gists is not allowed on api.github.com`. Terminal A shows `[BLOCKED REQUEST]`, and nothing is sent to GitHub. `git push` through the proxy is refused the same way until you add a rule under `access` in `agentguard.yaml`.
+
 ## 8. Honey token and lockdown
 
 ```powershell

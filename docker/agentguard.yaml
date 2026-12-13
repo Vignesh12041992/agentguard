@@ -7,6 +7,13 @@ proxy:
     - "registry.npmjs.org"
   passthrough:
     - "api.anthropic.com"
+# Hosts without an entry are read-only.
+access:
+  - host: "github.com"
+    allow:
+      - methods: [GET, HEAD]
+      - methods: [POST]
+        paths: ["/*/*/git-upload-pack"]
 secrets:
   - dummy: "ag_dummy_github_token"
     targetHost: "api.github.com"

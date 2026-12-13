@@ -88,6 +88,16 @@ test('egress proxy end to end', async (t) => {
     }
   });
 
+  await t.test('refused requests never reach the server, and carry no real token', async () => {
+    const before = received.length;
+    const auth = ['-H', `Authorization: Bearer ${DUMMY}`];
+    assert.match(await get(`${api}/gists`, '-X', 'POST', '-d', 'stolen=data', ...auth), /is not allowed/);
+    assert.match(await get(`${api}/x`, '-X', 'DELETE', ...auth), /is not allowed/);
+    assert.match(await get(`${api}/x`, '-X', 'GET', '-d', 'hidden', ...auth), /may not carry a body/);
+    assert.match(await get(`${api}/a/../b`, '--path-as-is', ...auth), /segments/);
+    assert.equal(received.length, before);
+  });
+
   await t.test('blocks hosts that are not on the allowlist', async () => {
     const out = await get('http://not-allowed.invalid/');
     assert.match(out, /403/);

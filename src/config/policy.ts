@@ -27,6 +27,18 @@ const SecretSchema = z
     message: 'keyring secrets need keyringAccount; env secrets need envVar',
   });
 
+const method = z.string().min(1).transform((value) => value.toUpperCase());
+
+const AccessSchema = z.object({
+  host,
+  allow: z.array(
+    z.object({
+      methods: z.array(method).min(1),
+      paths: z.array(z.string().startsWith('/')).min(1).default(['/**']),
+    }),
+  ),
+});
+
 const regex = z.string().refine((value) => {
   try {
     new RegExp(value);
@@ -44,7 +56,11 @@ export const PolicySchema = z.object({
     passthrough: z.array(host).default([]),
     /** Extra PEM CA files to trust for upstream servers, relative to the policy file. */
     upstreamCAs: z.array(z.string().min(1)).default([]),
+    /** Methods for hosts without an `access` entry. Read-only unless changed. */
+    defaultMethods: z.array(method).default(['GET', 'HEAD', 'OPTIONS']),
+    maxUrlLength: z.number().int().positive().default(2048),
   }),
+  access: z.array(AccessSchema).default([]),
   secrets: z.array(SecretSchema).default([]),
   honeyTokens: z.array(z.string().min(8)).default([]),
   firewall: z.object({
