@@ -57,18 +57,18 @@ npx agentguard-proxy run -- claude              # second terminal
 git clone https://github.com/Vignesh12041992/agentguard
 cd agentguard
 npm install                                        # also builds dist/
-node bin/agentguard.mjs init                       # creates the local root CA
-node bin/agentguard.mjs secret set GITHUB_TOKEN    # hidden prompt
-node bin/agentguard.mjs start                      # leave running
+node bin/agentguard-proxy.mjs init                       # creates the local root CA
+node bin/agentguard-proxy.mjs secret set GITHUB_TOKEN    # hidden prompt
+node bin/agentguard-proxy.mjs start                      # leave running
 ```
 
 In a second terminal:
 
 ```bash
-node bin/agentguard.mjs run -- claude
+node bin/agentguard-proxy.mjs run -- claude
 ```
 
-`run` sets the proxy, CA and dummy-token variables for that process only. `npm link` lets you type `agentguard` instead of `node bin/agentguard.mjs`.
+`run` sets the proxy, CA and dummy-token variables for that process only. `npm link` lets you type `agentguard-proxy` instead of `node bin/agentguard-proxy.mjs`.
 
 Full walkthrough with expected output: [docs/TESTING.md](docs/TESTING.md).
 
@@ -95,6 +95,7 @@ Every command accepts `--policy <file>`. Without it: `AGENTGUARD_POLICY`, then `
 | --- | --- |
 | `proxy.host`, `proxy.port` | Listen address. Default `127.0.0.1:8899` |
 | `proxy.allowlist` | Reachable hosts. `*.example.com` matches subdomains |
+| `proxy.upstreamCAs` | PEM files of private CAs to trust for upstream servers. Applies to all upstream hosts |
 | `proxy.passthrough` | Reachable but **not inspected** (model API) |
 | `secrets[]` | `dummy`, `targetHost`, `targetPort` (443), `source` (`keyring`/`env`), `keyringService`, `keyringAccount`, `envVar`, `agentEnv`, `gitCredential` |
 | `honeyTokens[]` | Fake credentials that trigger lockdown |
@@ -146,7 +147,7 @@ Put AgentGuard in front of a stdio server in your MCP config:
     "files": {
       "command": "node",
       "args": [
-        "/path/to/agentguard/bin/agentguard.mjs", "mcp",
+        "/path/to/agentguard/bin/agentguard-proxy.mjs", "mcp",
         "--policy", "/path/to/agentguard.yaml",
         "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."
       ]
@@ -167,7 +168,11 @@ docker compose exec agent curl https://api.github.com/user -H "Authorization: Be
 
 The agent container is on an internal network, so AgentGuard is its only way out. Replace the sample `agent` service with your own image; it needs to trust `/ca/bundle.pem`. The policy is [docker/agentguard.yaml](docker/agentguard.yaml). The agent container never sees `ca.key` or the real token.
 
-Unlock: `docker compose exec agentguard node bin/agentguard.mjs unlock --policy /config/agentguard.yaml`
+Unlock: `docker compose exec agentguard node bin/agentguard-proxy.mjs unlock --policy /config/agentguard.yaml`
+
+## OpenBao demo
+
+[examples/openbao](examples/openbao/README.md) runs OpenBao, AgentGuard and a sample agent together: the agent reads a secret while holding only a dummy token.
 
 ## Security model
 
@@ -180,7 +185,7 @@ Unlock: `docker compose exec agentguard node bin/agentguard.mjs unlock --policy 
 - **Allowed hosts can receive data.** An agent with access to `github.com` can push whatever it can read. Use a fine-grained token with the minimum scope.
 - **Passthrough hosts are not inspected**, including by the honey-token check and lockdown.
 - **Honey tokens are matched literally** (plus HTTP Basic decoding). Re-encoded values are not detected.
-- **AWS is not supported yet.** SigV4 signs requests with the secret key, so swapping a header cannot work; it needs re-signing. STS and HashiCorp Vault providers are not implemented.
+- **AWS is not supported yet.** SigV4 signs requests with the secret key, so swapping a header cannot work; it needs re-signing. STS and OpenBao/Vault secret providers are not implemented. OpenBao works as a protected destination (see the demo), not yet as a place AgentGuard reads secrets from.
 - A corporate upstream proxy is not supported yet: AgentGuard connects to the internet directly.
 - WebSockets are rejected. MCP over SSE/HTTP is not wrapped. Responses from secret hosts are buffered in memory.
 
@@ -202,6 +207,7 @@ agentguard/
     index.ts              CLI entrypoint
   bin/                    launchers
   docker/                 container policy
+  examples/openbao/       end-to-end demo
   test/                   unit and end-to-end tests
   agentguard.yaml         policy and secret mapping
 ```
@@ -232,4 +238,4 @@ Then, on npmjs.com, open the package settings and add this GitHub repository wit
 
 ## Roadmap
 
-AWS SigV4 re-signing, STS and Vault providers, per-host method and path rules, remote MCP wrapping, an audit log.
+AWS SigV4 re-signing, STS and OpenBao secret providers, per-host method and path rules, remote MCP wrapping, an audit log.

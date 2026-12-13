@@ -18,5 +18,5 @@ ENV AGENTGUARD_CERT_DIR=/data/certs \
     AGENTGUARD_HOST=0.0.0.0
 USER node
 EXPOSE 8899
-ENTRYPOINT ["node", "bin/agentguard.mjs"]
+ENTRYPOINT ["node", "bin/agentguard-proxy.mjs"]
 CMD ["start"]

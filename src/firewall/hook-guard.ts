@@ -32,7 +32,7 @@ export function runHook(): void {
     const { stateDir } = resolvePaths(policyFile);
 
     if (isLockedDown(stateDir)) {
-      return stopSession('AgentGuard is locked down. A human must run "agentguard unlock".');
+      return stopSession('AgentGuard is locked down. A human must run "agentguard-proxy unlock".');
     }
 
     const verdict = evaluateToolCall(String(payload.tool_name ?? ''), payload.tool_input, policy);

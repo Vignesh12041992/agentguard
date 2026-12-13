@@ -4,13 +4,13 @@
   "description": "Zero-trust egress and policy proxy for AI coding agents",
   "type": "module",
   "bin": {
-    "agentguard-proxy": "bin/agentguard.mjs",
-    "agentguard": "bin/agentguard.mjs",
+    "agentguard-proxy": "bin/agentguard-proxy.mjs",
     "agentguard-hook": "bin/agentguard-hook.mjs"
   },
   "files": [
     "bin",
     "dist",
+    "examples",
     "agentguard.yaml",
     "README.md"
   ],
@@ -20,7 +20,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "tsc",
-    "start": "node bin/agentguard.mjs start",
+    "start": "node bin/agentguard-proxy.mjs start",
     "dev": "tsx src/index.ts start",
     "typecheck": "tsc --noEmit",
     "test": "tsc && node test/run.mjs",

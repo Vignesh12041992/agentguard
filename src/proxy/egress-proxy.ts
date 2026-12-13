@@ -98,7 +98,7 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     const url = new URL(req.url);
     const host = normalizeHost(url.hostname);
 
-    if (isLockedDown(paths.stateDir)) return block(403, 'locked down. Run "agentguard unlock".');
+    if (isLockedDown(paths.stateDir)) return block(403, 'locked down. Run "agentguard-proxy unlock".');
 
     // 1. Honey-token tripwire (before the allowlist, so attempts to anywhere count)
     const body = (await req.body.getText()) ?? '';
@@ -176,7 +176,9 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     return { headers, rawBody: body };
   };
 
-  const upstream = options.upstream ?? {};
+  // Read now so that a missing file stops startup with a clear error.
+  const additionalTrustedCAs = policy.proxy.upstreamCAs.map((file) => ({ cert: fs.readFileSync(file, 'utf-8') }));
+  const upstream = { additionalTrustedCAs, ...options.upstream };
   // Buffer and rewrite responses only for hosts that receive secrets.
   await server
     .forAnyRequest()

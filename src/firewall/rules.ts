@@ -79,8 +79,8 @@ function checkCommand(command: string, policy: AgentGuardPolicy): Verdict {
       }
     }
   }
-  if (/\bagentguard(\.mjs)?\b["']?\s+(unlock|secret)\b/i.test(command)) {
-    return deny('Only the human operator may run "agentguard unlock" or "agentguard secret".');
+  if (/\bagentguard(-proxy)?(\.mjs)?(@[\w.^~-]+)?["']?\s+(unlock|secret)\b/i.test(command)) {
+    return deny('Only the human operator may run "agentguard-proxy unlock" or "agentguard-proxy secret".');
   }
   const tokens = commandTokens(command);
   for (const rule of policy.firewall.blockedPaths) {

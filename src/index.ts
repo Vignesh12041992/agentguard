@@ -8,7 +8,7 @@ import spawn from 'cross-spawn';
 import { isLockedDown, unlock } from './config/lockdown.js';
 import { findPolicyFile, loadPolicy, packageRoot, resolvePaths, AgentGuardPolicy, Paths } from './config/policy.js';
 
-const USAGE = `agentguard <command> [--policy <file>]
+const USAGE = `agentguard-proxy <command> [--policy <file>]
 
   init                    Create agentguard.yaml (if missing) and the local root CA
   start                   Run the egress proxy
@@ -123,16 +123,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
           fs.copyFileSync(path.join(paths.certDir, file), path.join(process.env.AGENTGUARD_PUBLIC_DIR, file));
         }
       }
-      if (isLockedDown(paths.stateDir)) console.warn('[AgentGuard] LOCKED DOWN. Run "agentguard unlock".');
+      if (isLockedDown(paths.stateDir)) console.warn('[AgentGuard] LOCKED DOWN. Run "agentguard-proxy unlock".');
       for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         process.on(signal, () => void server.stop().finally(() => process.exit(0)));
       }
       return;
     }
     case 'run': {
-      if (!rest.length) throw new Error('Usage: agentguard run -- <command> [args]');
+      if (!rest.length) throw new Error('Usage: agentguard-proxy run -- <command> [args]');
       if (!(await portOpen(policy.proxy.port))) {
-        throw new Error(`Proxy is not running on port ${policy.proxy.port}. Run "agentguard start" first.`);
+        throw new Error(`Proxy is not running on port ${policy.proxy.port}. Run "agentguard-proxy start" first.`);
       }
       const env: NodeJS.ProcessEnv = { ...process.env };
       // A real token already in your shell must not leak into the agent.
@@ -163,7 +163,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       const rule = policy.secrets.find((s) => s.source === 'keyring' && s.keyringAccount === account);
       if (!['set', 'delete'].includes(action ?? '') || !rule) {
         const known = [...new Set(policy.secrets.map((s) => s.keyringAccount).filter(Boolean))];
-        throw new Error(`Usage: agentguard secret set|delete <ACCOUNT>. Accounts in policy: ${known.join(', ')}`);
+        throw new Error(`Usage: agentguard-proxy secret set|delete <ACCOUNT>. Accounts in policy: ${known.join(', ')}`);
       }
       const vault = await import('./secrets/vault.js');
       if (action === 'delete') {
@@ -176,7 +176,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       return console.log(`Stored ${account} in the OS keychain.`);
     }
     case 'mcp': {
-      if (!rest.length) throw new Error('Usage: agentguard mcp -- <command> [args]');
+      if (!rest.length) throw new Error('Usage: agentguard-proxy mcp -- <command> [args]');
       const { startMcpProxy } = await import('./firewall/mcp-proxy.js');
       return startMcpProxy(policy, paths.stateDir, rest[0], rest.slice(1));
     }

@@ -46,8 +46,10 @@ test('the agent cannot modify its own guard', () => {
   assert.equal(allowed('Write', { file_path: '/repo/.claude/settings.json' }), false);
   assert.equal(allowed('Bash', { command: 'echo x > agentguard.yaml' }), false);
   assert.equal(allowed('Bash', { command: 'sed -i s/a/b/ .claude/settings.json' }), false);
-  assert.equal(allowed('Bash', { command: 'node bin/agentguard.mjs unlock' }), false);
-  assert.equal(allowed('Bash', { command: 'agentguard secret delete GITHUB_TOKEN' }), false);
+  for (const command of [
+    'node bin/agentguard-proxy.mjs unlock', 'agentguard-proxy secret delete GITHUB_TOKEN',
+    'npx agentguard-proxy unlock', 'npx agentguard-proxy@0.1.0 unlock',
+  ]) assert.equal(allowed('Bash', { command }), false, command);
 });
 
 test('detects honey tokens anywhere in the input', () => {

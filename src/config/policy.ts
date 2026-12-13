@@ -42,6 +42,8 @@ export const PolicySchema = z.object({
     port: z.number().int().default(8899),
     allowlist: z.array(host),
     passthrough: z.array(host).default([]),
+    /** Extra PEM CA files to trust for upstream servers, relative to the policy file. */
+    upstreamCAs: z.array(z.string().min(1)).default([]),
   }),
   secrets: z.array(SecretSchema).default([]),
   honeyTokens: z.array(z.string().min(8)).default([]),
@@ -93,7 +95,9 @@ export function findPolicyFile(
 
 export function loadPolicy(filePath: string = findPolicyFile()): AgentGuardPolicy {
   const raw = fs.readFileSync(filePath, 'utf-8');
-  return PolicySchema.parse(YAML.parse(raw));
+  const policy = PolicySchema.parse(YAML.parse(raw));
+  policy.proxy.upstreamCAs = policy.proxy.upstreamCAs.map((ca) => path.resolve(path.dirname(filePath), ca));
+  return policy;
 }
 
 export interface Paths {

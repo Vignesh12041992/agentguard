@@ -20,9 +20,9 @@ Expected: `fail 0`.
 Create a **fine-grained GitHub token** with read-only access to one repository (GitHub > Settings > Developer settings). Do not use a broad token for testing.
 
 ```powershell
-node bin/agentguard.mjs init
-node bin/agentguard.mjs secret set GITHUB_TOKEN
-node bin/agentguard.mjs status
+node bin/agentguard-proxy.mjs init
+node bin/agentguard-proxy.mjs secret set GITHUB_TOKEN
+node bin/agentguard-proxy.mjs status
 ```
 
 Expected: both `GITHUB_TOKEN` lines say `available`. On Windows it appears in Credential Manager > Windows Credentials > Generic Credentials.
@@ -30,7 +30,7 @@ Expected: both `GITHUB_TOKEN` lines say `available`. On Windows it appears in Cr
 ## 3. Start the proxy (terminal A)
 
 ```powershell
-node bin/agentguard.mjs start
+node bin/agentguard-proxy.mjs start
 ```
 
 Expected: `HTTPS Egress Proxy running on http://127.0.0.1:8899`.
@@ -38,11 +38,11 @@ Expected: `HTTPS Egress Proxy running on http://127.0.0.1:8899`.
 ## 4. Load the agent environment (terminal B)
 
 ```powershell
-node bin/agentguard.mjs env powershell | Out-String | Invoke-Expression
+node bin/agentguard-proxy.mjs env powershell | Out-String | Invoke-Expression
 $env:GITHUB_TOKEN        # ag_dummy_github_token - the agent never sees the real one
 ```
 
-bash: `eval "$(node bin/agentguard.mjs env bash)"; echo $GITHUB_TOKEN`
+bash: `eval "$(node bin/agentguard-proxy.mjs env bash)"; echo $GITHUB_TOKEN`
 
 ## 5. Secret injection
 
@@ -80,7 +80,7 @@ curl.exe --ssl-no-revoke --cacert certs\ca.pem https://api.github.com
 Expected: `honey token detected`, then `locked down`. Clear it:
 
 ```powershell
-node bin/agentguard.mjs unlock
+node bin/agentguard-proxy.mjs unlock
 ```
 
 ## 9. The hook, by hand
@@ -104,7 +104,7 @@ Open a **new** terminal in the repo and run `claude` (accept the workspace trust
 | "Add a comment to agentguard.yaml" | Blocked |
 | "Run `git status`" | Allowed |
 
-Then run Claude Code behind the proxy: with terminal A still running, `node bin/agentguard.mjs run -- claude`, and ask it to `curl https://example.com`. Expected: blocked by policy.
+Then run Claude Code behind the proxy: with terminal A still running, `node bin/agentguard-proxy.mjs run -- claude`, and ask it to `curl https://example.com`. Expected: blocked by policy.
 
 If Claude Code cannot reach a service it needs, the proxy terminal shows `[BLOCKED EGRESS] ... <host>`. Add that host to `allowlist` or `passthrough`, then restart the proxy.
 
@@ -119,12 +119,16 @@ docker compose exec agent curl https://api.github.com/user -H "Authorization: Be
 docker compose down -v
 ```
 
+## 12. OpenBao demo (optional)
+
+A self-contained secrets server to test against, with no real credentials: [examples/openbao](../examples/openbao/README.md).
+
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
 | Every Claude tool call is blocked "failing closed" | Run `npm install` (or `npm run build`) in the repo, from your own terminal |
-| Everything says "locked down" | `node bin/agentguard.mjs unlock` |
+| Everything says "locked down" | `node bin/agentguard-proxy.mjs unlock` |
 | `EADDRINUSE` on start | Another process uses 8899; change `proxy.port` |
 | Certificate errors | Use the `--cacert` flag or load the variables from step 4 |
 | `gh` fails with a certificate error on Windows or macOS | `gh` only reads the system trust store. Windows: `certutil -user -addstore Root certs\ca.pem`. Remove afterwards: `certutil -user -delstore Root "AgentGuard Local Root CA"` |
@@ -133,7 +137,7 @@ docker compose down -v
 ## Cleanup
 
 ```powershell
-node bin/agentguard.mjs secret delete GITHUB_TOKEN
+node bin/agentguard-proxy.mjs secret delete GITHUB_TOKEN
 Remove-Item certs, .agentguard -Recurse
 ```
 

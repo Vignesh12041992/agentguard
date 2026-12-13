@@ -2,6 +2,8 @@
 proxy:
   host: "127.0.0.1"        # keep loopback unless running inside Docker
   port: 8899
+  # Private CAs to trust for upstream servers (self-hosted or internal services).
+  upstreamCAs: []
   # Hosts the agent may reach (host names; "*.example.com" matches subdomains).
   allowlist:
     - "github.com"

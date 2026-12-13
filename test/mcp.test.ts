@@ -26,7 +26,7 @@ firewall: { blockedPaths: [".env"] }
   );
   const child = spawn(
     process.execPath,
-    [path.join(packageRoot, 'bin', 'agentguard.mjs'), 'mcp', '--policy', path.join(dir, 'agentguard.yaml'), '--', process.execPath, server],
+    [path.join(packageRoot, 'bin', 'agentguard-proxy.mjs'), 'mcp', '--policy', path.join(dir, 'agentguard.yaml'), '--', process.execPath, server],
     { env: { ...process.env, AG_TEST_SECRET: secret }, stdio: ['pipe', 'pipe', 'inherit'] },
   );
   t.after(() => child.kill());

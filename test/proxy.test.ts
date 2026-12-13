@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import * as mockttp from 'mockttp';
+import { getCA } from '../node_modules/mockttp/dist/util/certificates.js';
 import { isLockedDown } from '../src/config/lockdown.js';
 import { PolicySchema, resolvePaths } from '../src/config/policy.js';
 import { agentEnv } from '../src/index.js';
@@ -142,6 +143,25 @@ test('egress proxy end to end', async (t) => {
     // The upstream's own certificate, not one minted by AgentGuard.
     if (process.platform !== 'win32') assert.ok(!stderr.includes('AgentGuard Local Root CA'), stderr);
     assert.equal(isLockedDown(paths.stateDir), false);
+  });
+
+  await t.test('trusts a private upstream CA only when the policy lists it', async (tt) => {
+    const root = await mockttp.generateCACertificate();
+    const leaf = await (await getCA({ key: root.key, cert: root.cert })).generateCertificate('localhost');
+    const internal = https.createServer({ key: leaf.key, cert: leaf.cert }, (_req, res) => res.end('internal ok'));
+    await new Promise<void>((r) => internal.listen(0, '127.0.0.1', r));
+    const url = `https://localhost:${(internal.address() as { port: number }).port}/`;
+    const caFile = path.join(dir, 'internal-ca.pem');
+    fs.writeFileSync(caFile, root.cert);
+    tt.after(() => (internal.closeAllConnections(), internal.close()));
+
+    for (const [port, upstreamCAs, trusted] of [[18897, [], false], [18896, [caFile], true]] as const) {
+      const p = await startEgressProxy({ ...policy, proxy: { ...policy.proxy, port, upstreamCAs: [...upstreamCAs] } }, paths);
+      const args = ['-sS', '-x', `http://127.0.0.1:${port}`, '--noproxy', '', '--cacert', path.join(paths.certDir, 'ca.pem')];
+      if (process.platform === 'win32') args.push('--ssl-no-revoke');
+      const { stdout } = await curl('curl', [...args, url], { timeout: 20000 }).finally(() => p.stop());
+      assert.equal(stdout === 'internal ok', trusted, stdout);
+    }
   });
 
   await t.test('honey token locks all egress', async () => {
