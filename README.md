@@ -32,7 +32,7 @@ All three read the same `agentguard.yaml` and share one lockdown state.
 
 ## Requirements
 
-- Node.js 22.15 or newer
+- Node.js 22.15 or newer (not needed for standalone binaries)
 - Windows, macOS or Linux. Secrets go in Windows Credential Manager, macOS Keychain or Linux Secret Service. On headless Linux or in containers, use `source: env`.
 - Docker (optional, for enforced isolation)
 
@@ -50,6 +50,32 @@ npx agentguard-proxy run -- claude              # second terminal
 ```
 
 `init` git-ignores the generated `certs/` folder. For the Claude Code hook, install globally (`npm i -g agentguard-proxy`) so its path stays stable, then point the hook at `<npm root -g>/agentguard-proxy/bin/agentguard-hook.mjs` as shown under [Claude Code hook](#claude-code-hook).
+
+## Standalone binaries (no Node.js needed)
+
+Every GitHub release includes standalone executables built by [binaries.yml](.github/workflows/binaries.yml) for:
+
+- Windows: `win32-x64`, `win32-arm64`
+- macOS: `darwin-x64`, `darwin-arm64`
+- Linux: `linux-x64`, `linux-arm64`
+
+Each archive/binary is named `agentguard-proxy-<os>-<arch>[.exe]` and `agentguard-hook-<os>-<arch>[.exe]`. Download both, then run them directly, for example on Windows:
+
+```powershell
+.\agentguard-proxy-win32-x64.exe init
+.\agentguard-proxy-win32-x64.exe secret set GITHUB_TOKEN
+.\agentguard-proxy-win32-x64.exe start
+```
+
+In a second terminal:
+
+```powershell
+.\agentguard-proxy-win32-x64.exe run -- claude
+```
+
+For the Claude Code hook, use the full path to `agentguard-hook-win32-x64.exe` (see [Claude Code hook](#claude-code-hook)). You can rename the files, for example to `agentguard-proxy.exe` and `agentguard-hook.exe`.
+
+Build the binaries yourself with `npm run build:bin` (output in `dist-bin/`). You can start the workflow manually from the Actions tab to get downloadable artifacts without making a release.
 
 ## Quick start from source
 
@@ -307,6 +333,8 @@ agentguard/
 ```bash
 npm test         # build + all tests (needs curl and git on PATH)
 npm run dev      # run the proxy from source
+npm run build:bin  # build standalone binaries into dist-bin/
+npm run smoke:bin  # check the binaries built for this OS/arch
 ```
 
 Rebuild with `npm run build` after editing `src/`, because the launchers run `dist/`.
@@ -320,7 +348,7 @@ npm login
 npm publish --access public
 ```
 
-Then, on npmjs.com, open the package settings and add this GitHub repository with workflow `release.yml` as a **trusted publisher**. After that, publishing a GitHub release runs [release.yml](.github/workflows/release.yml), with no stored token. Bump `version` in `package.json` first.
+Then, on npmjs.com, open the package settings and add this GitHub repository with workflow `release.yml` as a **trusted publisher**. After that, publishing a GitHub release runs [release.yml](.github/workflows/release.yml), with no stored token. The same release triggers [binaries.yml](.github/workflows/binaries.yml), which attaches the standalone executables to the release. Bump `version` in `package.json` first.
 
 ## License
 

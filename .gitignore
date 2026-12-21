@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-bin/
 # CA private key and runtime state - never commit
 certs/
 .agentguard/

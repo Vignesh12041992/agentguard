@@ -19,6 +19,8 @@
   },
   "scripts": {
     "build": "tsc",
+    "build:bin": "node scripts/build-bin.mjs",
+    "smoke:bin": "node scripts/smoke-bin.mjs",
     "prepare": "tsc",
     "start": "node bin/agentguard-proxy.mjs start",
     "dev": "tsx src/index.ts start",
@@ -36,6 +38,8 @@
   "devDependencies": {
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.20.8",
+    "@yao-pkg/pkg": "^6.27.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "~5.9"
   },

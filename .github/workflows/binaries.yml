@@ -1,0 +1,50 @@
+# Builds standalone agentguard-proxy / agentguard-hook executables for each OS and architecture.
+name: binaries
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: node22-linux-x64
+          - os: ubuntu-24.04-arm
+            target: node22-linux-arm64
+          - os: windows-latest
+            target: node22-win-x64
+          - os: windows-11-arm
+            target: node22-win-arm64
+          - os: macos-latest
+            target: node22-macos-arm64
+          - os: macos-15-intel
+            target: node22-macos-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:bin
+        env:
+          PKG_TARGET: ${{ matrix.target }}
+      - run: npm run smoke:bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentguard-${{ matrix.target }}
+          path: dist-bin/*
+          if-no-files-found: error
+      - name: Upload to GitHub release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist-bin/* --repo "$GITHUB_REPOSITORY" --clobber

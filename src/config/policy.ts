@@ -111,7 +111,20 @@ export function hostMatches(hostname: string, patterns: string[]): boolean {
   return patterns.some((p) => (p.startsWith('*.') ? h.endsWith(p.slice(1)) : h === p));
 }
 
-export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Compiled ESM runs from dist/; the standalone CJS bundle sets __filename and uses the exe's folder.
+export const packageRoot =
+  typeof __filename === 'string'
+    ? path.dirname(process.execPath)
+    : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+// Replaced at standalone build time by the contents of agentguard.yaml.
+declare const __DEFAULT_POLICY__: string | undefined;
+
+/** Default policy text used by `init`; embedded in the standalone binary. */
+export function defaultPolicyText(): string {
+  if (typeof __DEFAULT_POLICY__ === 'string') return __DEFAULT_POLICY__;
+  return fs.readFileSync(path.join(packageRoot, 'agentguard.yaml'), 'utf-8');
+}
 
 /**
  * Find the policy file. An explicit path or AGENTGUARD_POLICY always wins;

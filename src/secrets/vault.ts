@@ -3,9 +3,11 @@ import { createRequire } from 'node:module';
 import type { SecretRule } from '../config/policy.js';
 
 // Loaded lazily: containers and headless Linux often have no OS keychain.
-const require = createRequire(import.meta.url);
+// The CJS bundle has require directly; ESM source uses createRequire.
+const loadModule =
+  typeof require === 'function' ? require : createRequire(import.meta.url);
 function entry(service: string, account: string) {
-  const { Entry } = require('@napi-rs/keyring') as typeof import('@napi-rs/keyring');
+  const { Entry } = loadModule('@napi-rs/keyring') as typeof import('@napi-rs/keyring');
   return new Entry(service, account);
 }
 
