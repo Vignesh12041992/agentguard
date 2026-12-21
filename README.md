@@ -75,7 +75,7 @@ In a second terminal:
 
 For the Claude Code hook, use the full path to `agentguard-hook-win32-x64.exe` (see [Claude Code hook](#claude-code-hook)). You can rename the files, for example to `agentguard-proxy.exe` and `agentguard-hook.exe`.
 
-Build the binaries yourself with `npm run build:bin` (output in `dist-bin/`). You can start the workflow manually from the Actions tab to get downloadable artifacts without making a release.
+Build the binaries yourself with `npm run build:bin` (output in `dist-bin/`). CI also builds downloadable artifacts on pushes to `main`, on pull requests that touch the build, and when you start the workflow manually from the Actions tab.
 
 ## Quick start from source
 
