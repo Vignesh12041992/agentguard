@@ -82,6 +82,7 @@ Full walkthrough with expected output: [docs/TESTING.md](docs/TESTING.md).
 | `env [bash\|powershell]` | Print the variables to set in your own shell |
 | `secret set\|delete <ACCOUNT>` | Manage keychain secrets |
 | `mcp -- <cmd>` | Wrap a stdio MCP server |
+| `check [METHOD] <URL>` | Validate the policy, or dry-run one request against it |
 | `status` | Policy file, proxy, lockdown and secret availability |
 | `unlock` | Clear a honey-token lockdown |
 
@@ -98,7 +99,10 @@ Every command accepts `--policy <file>`. Without it: `AGENTGUARD_POLICY`, then `
 | `proxy.upstreamCAs` | PEM files of private CAs to trust for upstream servers. Applies to all upstream hosts |
 | `proxy.defaultMethods` | Methods for hosts with no `access` entry. Default `GET, HEAD, OPTIONS` |
 | `proxy.maxUrlLength` | Longest URL accepted. Default 2048 |
+| `proxy.maxBodyBytes` | Request body cap in bytes for all hosts. `0` disables. Default 10 MiB |
+| `proxy.maxRequestsPerMinute` | Requests per minute per host. `0` disables. Default off |
 | `access[]` | Per-host `methods` and `paths` the agent may use. Replaces the default for that host |
+| `limits[]` | Per-host `maxBodyBytes` / `maxRequestsPerMinute` overrides. First matching entry wins |
 | `proxy.passthrough` | Reachable but **not inspected** (model API) |
 | `secrets[]` | `dummy`, `targetHost`, `targetPort` (443), `source` (`keyring`/`env`), `keyringService`, `keyringAccount`, `envVar`, `agentEnv`, `gitCredential` |
 | `honeyTokens[]` | Fake credentials that trigger lockdown |
@@ -127,6 +131,41 @@ access:
 A blocked request is answered with `403`, naming the method and path, and logged as `[BLOCKED REQUEST]`.
 
 This narrows leaks but does not end them: data can still travel in the URL or headers of an allowed request (URL length is capped), and passthrough hosts are not checked.
+
+## Request limits
+
+Bodies are capped at 10 MiB by default, and the rate limit is off by default. Set defaults or per-host overrides under `limits`:
+
+```yaml
+proxy:
+  maxBodyBytes: 10485760
+  maxRequestsPerMinute: 0
+limits:
+  - host: "api.github.com"
+    maxBodyBytes: 1048576
+    maxRequestsPerMinute: 30
+  - host: "*.internal.example"
+    maxRequestsPerMinute: 120
+```
+
+The first matching `limits` entry replaces both defaults for that host. Oversized requests get `413`, excess requests get `429` with `Retry-After: 60`. Counters are in memory per proxy process and reset on restart. Limits apply to inspected hosts only; passthrough hosts are not checked.
+
+## Check a request
+
+Validate the policy and see whether a request would be allowed without starting the proxy:
+
+```bash
+node bin/agentguard-proxy.mjs check
+node bin/agentguard-proxy.mjs check POST https://api.github.com/repos/me/app/pulls
+```
+
+The one-argument form defaults to `GET`. Output shows the host, ALLOWED or BLOCKED with the reason, the effective limits for that host, and whether a matching secret exists and is available. It never prints secret values. Exit code is `0` if the policy is valid / the request is allowed, `1` otherwise.
+
+## Audit log
+
+Every policy decision is appended to `<state dir>/audit.jsonl` (default `<policy dir>/.agentguard/audit.jsonl`) as one JSON object per line. Events come from all three layers (`proxy`, `hook`, `mcp`): `request.allowed`, `request.blocked`, `secret.injected`, `response.scrubbed`, `tool.allowed`, `tool.blocked`, `honey.detected` and `lockdown`.
+
+Fields are `time`, `layer`, `action`, `outcome`, `host`, `method`, `path` (no query string), `tool`, `status`, `reason` and the secret rule name (account or env var). Request headers, bodies and real secret values are never logged, and the state directory is git-ignored. Passthrough hosts are not logged because they are not inspected.
 
 ## Claude Code hook
 
@@ -207,6 +246,8 @@ Unlock: `docker compose exec agentguard node bin/agentguard-proxy.mjs unlock --p
 - **Allowed hosts can receive data.** Keep write rules narrow and use a fine-grained token with the minimum scope. Read requests can still smuggle small amounts of data in URLs and headers.
 - **Passthrough hosts are not inspected**, including by the honey-token check and lockdown.
 - **Honey tokens are matched literally** (plus HTTP Basic decoding). Re-encoded values are not detected.
+- **The audit log holds metadata.** It records hosts, paths, tool names and reasons, never secrets or query strings, but treat the file as sensitive. The proxy log streams to stdout; rotate or truncate `audit.jsonl` yourself.
+- **Rate limits are in memory.** They reset when the proxy restarts and are per process, not shared across replicas. Passthrough hosts are not counted.
 - **AWS is not supported yet.** SigV4 signs requests with the secret key, so swapping a header cannot work; it needs re-signing. STS and OpenBao/Vault secret providers are not implemented. OpenBao works as a protected destination (see the demo), not yet as a place AgentGuard reads secrets from.
 - A corporate upstream proxy is not supported yet: AgentGuard connects to the internet directly.
 - WebSockets are rejected. MCP over SSE/HTTP is not wrapped. Responses from secret hosts are buffered in memory.
@@ -220,9 +261,13 @@ agentguard/
   certs/                  local root CA (generated, git-ignored)
   src/
     config/policy.ts      Zod schema and YAML loader
+    config/check.ts       dry-run policy checks for `check`
     config/lockdown.ts    shared lockdown state
+    audit/log.ts          JSONL audit log writer
     secrets/vault.ts      keychain and env secret providers
     proxy/egress-proxy.ts HTTPS MITM proxy and secret injector
+    proxy/limits.ts       per-host body and rate limits
+    proxy/access.ts       method and path rules
     firewall/rules.ts     checks shared by hook and MCP wrapper
     firewall/mcp-proxy.ts stdio MCP wrapper
     firewall/hook-guard.ts Claude Code PreToolUse hook
@@ -260,4 +305,4 @@ Then, on npmjs.com, open the package settings and add this GitHub repository wit
 
 ## Roadmap
 
-AWS SigV4 re-signing, STS and OpenBao secret providers, remote MCP wrapping, an audit log.
+AWS SigV4 re-signing, STS and OpenBao secret providers, remote MCP wrapping, an approval queue.

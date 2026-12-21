@@ -78,6 +78,18 @@ curl.exe --ssl-no-revoke --cacert certs\ca.pem -X POST https://api.github.com/gi
 
 Expected: `POST /gists is not allowed on api.github.com`. Terminal A shows `[BLOCKED REQUEST]`, and nothing is sent to GitHub. `git push` through the proxy is refused the same way until you add a rule under `access` in `agentguard.yaml`.
 
+Dry-run the same checks without the proxy:
+
+```powershell
+node bin/agentguard-proxy.mjs check
+node bin/agentguard-proxy.mjs check GET https://api.github.com/user
+node bin/agentguard-proxy.mjs check POST https://api.github.com/gists
+```
+
+Expected: `Policy OK:`, then `ALLOWED`, then `BLOCKED - POST /gists is not allowed on api.github.com` with exit code 1.
+
+To try the limits, set `proxy.maxBodyBytes: 100` temporarily, restart the proxy, then send a body over 100 bytes: expected `413` and a `[BLOCKED REQUEST]`/audit entry. Audit decisions are appended to `.agentguard\audit.jsonl`.
+
 ## 8. Honey token and lockdown
 
 ```powershell

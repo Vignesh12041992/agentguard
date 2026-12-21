@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import * as mockttp from 'mockttp';
+import { audit } from '../audit/log.js';
 import { ignoreInGit, isLockedDown, lockDown } from '../config/lockdown.js';
 import { AgentGuardPolicy, hostMatches, normalizeHost, Paths, SecretRule } from '../config/policy.js';
 import { resolveSecret } from '../secrets/vault.js';
 import { checkAccess } from './access.js';
+import { limitsFor, RateLimiter } from './limits.js';
 
 const REDACTED = '[REDACTED_BY_AGENTGUARD]';
 type Headers = Record<string, string | string[] | undefined>;
@@ -78,13 +80,16 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
   });
   bindTo(server, listenHost);
 
-  const block = (statusCode: number, message: string) => ({
+  const block = (statusCode: number, message: string, extraHeaders: Record<string, string> = {}) => ({
     response: {
       statusCode,
-      headers: { 'content-type': 'text/plain' },
+      headers: { 'content-type': 'text/plain', ...extraHeaders },
       body: `AgentGuard: ${message}\n`,
     },
   });
+
+  const limits = limitsFor.bind(null, policy);
+  const rateLimiter = new RateLimiter();
 
   const rulesFor = (url: URL): SecretRule[] =>
     url.protocol === 'https:'
@@ -98,8 +103,32 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     // The real destination of the connection, never the client-supplied Host header.
     const url = new URL(req.url);
     const host = normalizeHost(url.hostname);
+    const reqPath = url.pathname;
+    const limit = limits(host);
+    const refuse = (statusCode: number, message: string, extraHeaders?: Record<string, string>) => {
+      audit(paths.stateDir, {
+        layer: 'proxy',
+        action: 'request.blocked',
+        outcome: 'blocked',
+        host,
+        method: req.method,
+        path: reqPath,
+        status: statusCode,
+        reason: message,
+      });
+      return block(statusCode, message, extraHeaders);
+    };
 
-    if (isLockedDown(paths.stateDir)) return block(403, 'locked down. Run "agentguard-proxy unlock".');
+    if (isLockedDown(paths.stateDir)) {
+      return refuse(403, 'locked down. Run "agentguard-proxy unlock".');
+    }
+
+    // Reject an oversized declared body before buffering it (for any host).
+    const declaredLength = Number(req.headers['content-length']);
+    if (limit.maxBodyBytes > 0 && Number.isFinite(declaredLength) && declaredLength > limit.maxBodyBytes) {
+      console.warn(`[BLOCKED REQUEST] ${req.method} ${host}: request body exceeds ${limit.maxBodyBytes} bytes`);
+      return refuse(413, `request body is larger than ${limit.maxBodyBytes} bytes allowed on ${host}.`);
+    }
 
     // 1. Honey-token tripwire (before the allowlist, so attempts to anywhere count)
     const body = (await req.body.getText()) ?? '';
@@ -113,29 +142,58 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     if (policy.honeyTokens.some((honey) => haystack.some((text) => text.includes(honey)))) {
       console.error(`[CRITICAL ALERT] Honey token detected in request to ${host}! Locking down.`);
       lockDown(paths.stateDir, `proxy: honey token in request to ${host}`);
-      return block(403, 'honey token detected. All egress is now locked.');
+      audit(paths.stateDir, {
+        layer: 'proxy',
+        action: 'honey.detected',
+        outcome: 'blocked',
+        host,
+        method: req.method,
+        path: reqPath,
+        reason: `honey token in request to ${host}`,
+      });
+      audit(paths.stateDir, {
+        layer: 'proxy',
+        action: 'lockdown',
+        host,
+        reason: `honey token in request to ${host}`,
+      });
+      return refuse(403, 'honey token detected. All egress is now locked.');
     }
 
     // 2. Domain allowlist
     if (!hostMatches(host, [...policy.proxy.allowlist, ...policy.proxy.passthrough])) {
       console.warn(`[BLOCKED EGRESS] Unauthorized host: ${host}`);
-      return block(403, `egress to ${host} is blocked by policy.`);
+      return refuse(403, `egress to ${host} is blocked by policy.`);
     }
     const hostHeader = req.headers.host ?? req.headers[':authority'];
     if (typeof hostHeader === 'string' && normalizeHost(hostHeader) !== host) {
       console.warn(`[BLOCKED EGRESS] Host header "${hostHeader}" does not match ${host}`);
-      return block(403, 'Host header does not match the destination.');
+      return refuse(403, 'Host header does not match the destination.');
     }
 
-    // 3. Method and path rules (passthrough hosts are never inspected)
+    // 3. Per-host rate limit
+    if (!rateLimiter.allow(host, limit.maxRequestsPerMinute)) {
+      console.warn(`[BLOCKED REQUEST] ${req.method} ${host}: rate limit exceeded`);
+      return refuse(
+        429,
+        `rate limit exceeded for ${host}: at most ${limit.maxRequestsPerMinute} requests per minute.`,
+        { 'retry-after': '60' },
+      );
+    }
+
+    // 4. Method and path rules (passthrough hosts are never inspected)
     const bodyLength = (await req.body.getDecodedBuffer())?.length ?? req.body.buffer.length;
+    if (limit.maxBodyBytes > 0 && bodyLength > limit.maxBodyBytes) {
+      console.warn(`[BLOCKED REQUEST] ${req.method} ${host}: request body exceeds ${limit.maxBodyBytes} bytes`);
+      return refuse(413, `request body is larger than ${limit.maxBodyBytes} bytes allowed on ${host}.`);
+    }
     const refused = checkAccess({ method: req.method, url: req.url, headers: req.headers, bodyLength }, host, policy);
     if (refused) {
       console.warn(`[BLOCKED REQUEST] ${req.method} ${host}: ${refused}`);
-      return block(403, refused);
+      return refuse(403, refused);
     }
 
-    // 4. Blind secret injection (dummy -> real), only on the rule's own HTTPS host
+    // 5. Blind secret injection (dummy -> real), only on the rule's own HTTPS host
     const headers: Headers = { ...req.headers };
     let changed = false;
     for (const rule of rulesFor(url)) {
@@ -143,26 +201,56 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
         if (typeof value !== 'string' || !headerTexts({ [key]: value }).some((t) => t.includes(rule.dummy))) continue;
         const real = resolveSecret(rule);
         if (!real) {
-          return block(502, `no secret stored for ${rule.keyringAccount ?? rule.envVar}.`);
+          return refuse(502, `no secret stored for ${rule.keyringAccount ?? rule.envVar}.`);
         }
         headers[key] = injectInto(value, rule.dummy, real);
         changed = true;
         console.log(`[INJECTED] ${req.method} ${host}: dummy -> real credential`);
+        audit(paths.stateDir, {
+          layer: 'proxy',
+          action: 'secret.injected',
+          outcome: 'allowed',
+          host,
+          method: req.method,
+          path: reqPath,
+          secret: rule.keyringAccount ?? rule.envVar,
+        });
       }
     }
+    audit(paths.stateDir, {
+      layer: 'proxy',
+      action: 'request.allowed',
+      outcome: 'allowed',
+      host,
+      method: req.method,
+      path: reqPath,
+    });
     return changed ? { headers } : {};
   };
 
-  // 5. Response scrubber: real secrets must never come back to the agent
+  // 6. Response scrubber: real secrets must never come back to the agent
   const beforeResponse = async (res: mockttp.requestSteps.PassThroughResponse, req: mockttp.CompletedRequest) => {
-    const secrets = rulesFor(new URL(req.url)).map(resolveSecret).filter((s): s is string => !!s);
+    const reqUrl = new URL(req.url);
+    const secrets = rulesFor(reqUrl).map(resolveSecret).filter((s): s is string => !!s);
     if (secrets.length === 0) return {};
     const targets = secrets.flatMap(scrubTargets);
     const scrub = (text: string) => targets.reduce((out, t) => out.split(t).join(REDACTED), text);
 
     const decoded = await res.body.getDecodedBuffer();
     // Fail closed: an unreadable body cannot be proven free of secrets.
-    if (!decoded) return { statusCode: 502, body: 'AgentGuard: could not decode response.\n' };
+    if (!decoded) {
+      audit(paths.stateDir, {
+        layer: 'proxy',
+        action: 'response.blocked',
+        outcome: 'blocked',
+        host: normalizeHost(reqUrl.hostname),
+        method: req.method,
+        path: reqUrl.pathname,
+        status: 502,
+        reason: 'could not decode response',
+      });
+      return { statusCode: 502, body: 'AgentGuard: could not decode response.\n' };
+    }
 
     let dirty = false;
     const headers: Headers = {};
@@ -182,6 +270,14 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     const body = Buffer.from(clean, 'latin1');
     headers['content-length'] = String(body.length);
     console.warn(`[SCRUBBED] Removed a real credential from a response`);
+    audit(paths.stateDir, {
+      layer: 'proxy',
+      action: 'response.scrubbed',
+      outcome: 'allowed',
+      host: normalizeHost(reqUrl.hostname),
+      method: req.method,
+      path: reqUrl.pathname,
+    });
     return { headers, rawBody: body };
   };
 

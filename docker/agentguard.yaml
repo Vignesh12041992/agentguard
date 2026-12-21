@@ -1,6 +1,8 @@
 # Policy for the container: no OS keychain, so secrets come from the environment.
 proxy:
   port: 8899
+  maxBodyBytes: 10485760
+  maxRequestsPerMinute: 0
   allowlist:
     - "github.com"
     - "api.github.com"

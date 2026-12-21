@@ -11,6 +11,10 @@ proxy:
     - "codeload.github.com"
     - "objects.githubusercontent.com"
     - "registry.npmjs.org"
+  # Request body cap in bytes for every host; 0 disables. Override under `limits`.
+  maxBodyBytes: 10485760
+  # Requests per minute for every host; 0 disables. Override under `limits`.
+  maxRequestsPerMinute: 0
   # Allowed, but tunnelled WITHOUT inspection. Use for the model API: your
   # conversation (which may quote this file) must not trip the honey token.
   passthrough:
@@ -32,6 +36,13 @@ access:
   #     - methods: [GET, HEAD]
   #     - methods: [POST]
   #       paths: ["/repos/YOUR_NAME/YOUR_REPO/pulls"]
+
+# Per-host overrides for the proxy request limits. The first matching entry
+# replaces both defaults for that host. Applies to inspected hosts only.
+limits: []
+#  - host: "api.github.com"
+#    maxBodyBytes: 1048576
+#    maxRequestsPerMinute: 30
 
 # The agent only ever sees `dummy`. The proxy swaps in the real value, only for
 # HTTPS requests to `targetHost`.
@@ -79,5 +90,7 @@ firewall:
     - ".claude/settings.local.json"
     - ".agentguard"
     - "bin/agentguard-hook.mjs"
+    - "dist/audit"
     - "dist/firewall"
     - "dist/config"
+    - "dist/proxy"

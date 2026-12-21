@@ -59,8 +59,21 @@ export const PolicySchema = z.object({
     /** Methods for hosts without an `access` entry. Read-only unless changed. */
     defaultMethods: z.array(method).default(['GET', 'HEAD', 'OPTIONS']),
     maxUrlLength: z.number().int().positive().default(2048),
+    /** Request body cap in bytes for every host unless overridden. 0 disables. */
+    maxBodyBytes: z.number().int().nonnegative().default(10 * 1024 * 1024),
+    /** Requests per minute per host. 0 disables. */
+    maxRequestsPerMinute: z.number().int().nonnegative().default(0),
   }),
   access: z.array(AccessSchema).default([]),
+  limits: z
+    .array(
+      z.object({
+        host,
+        maxBodyBytes: z.number().int().nonnegative().optional(),
+        maxRequestsPerMinute: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .default([]),
   secrets: z.array(SecretSchema).default([]),
   honeyTokens: z.array(z.string().min(8)).default([]),
   firewall: z.object({

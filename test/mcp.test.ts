@@ -40,4 +40,13 @@ firewall: { blockedPaths: [".env"] }
 
   assert.match((await call(1, '/x/.env')).error.message, /sensitive path/);
   assert.equal((await call(2, '/x/readme.md')).result.leak, '[REDACTED_BY_AGENTGUARD]');
+  const events = fs
+    .readFileSync(path.join(dir, '.agentguard', 'audit.jsonl'), 'utf-8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.ok(events.some((e) => e.layer === 'mcp' && e.action === 'tool.blocked' && e.tool === 'read_file'));
+  assert.ok(events.some((e) => e.layer === 'mcp' && e.action === 'tool.allowed'));
+  assert.ok(events.some((e) => e.action === 'response.scrubbed'));
+  assert.ok(!JSON.stringify(events).includes(secret));
 });
