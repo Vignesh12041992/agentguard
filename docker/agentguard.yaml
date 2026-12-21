@@ -1,0 +1,21 @@
+# Policy for the container: no OS keychain, so secrets come from the environment.
+proxy:
+  port: 8899
+  allowlist:
+    - "github.com"
+    - "api.github.com"
+    - "registry.npmjs.org"
+  passthrough:
+    - "api.anthropic.com"
+secrets:
+  - dummy: "ag_dummy_github_token"
+    targetHost: "api.github.com"
+    source: env
+    envVar: "AGENTGUARD_SECRET_GITHUB_TOKEN"
+  - dummy: "ag_dummy_github_token"
+    targetHost: "github.com"
+    source: env
+    envVar: "AGENTGUARD_SECRET_GITHUB_TOKEN"
+honeyTokens:
+  - "AKIA_HONEY_9988776655"
+firewall: {}

@@ -1,0 +1,87 @@
+# Demo: an agent reads a secret from OpenBao without ever holding the real token.
+#   docker compose -f examples/openbao/docker-compose.yml up -d --build
+# DEMO ONLY: dev mode keeps data in memory and uses fixed, public tokens.
+name: agentguard-openbao
+
+x-bao-client: &bao-client
+  BAO_ADDR: https://openbao:8200
+  BAO_CACERT: /certs/vault-ca.pem
+
+services:
+  openbao:
+    image: openbao/openbao:2.7.1
+    hostname: openbao          # the generated TLS certificate is issued to the hostname
+    user: "0:0"
+    entrypoint: ["bao"]
+    command:
+      - server
+      - -dev-tls
+      - -dev-tls-cert-dir=/certs
+      - -dev-listen-address=0.0.0.0:8200
+      - -dev-root-token-id=dev-root
+      - -dev-no-store-token=true
+    volumes: ["openbao-certs:/certs"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "env", "BAO_ADDR=https://openbao:8200", "BAO_CACERT=/certs/vault-ca.pem", "bao", "status"]
+      interval: 2s
+      retries: 30
+
+  seed:
+    image: openbao/openbao:2.7.1
+    entrypoint: ["sh", "/seed.sh"]
+    environment:
+      <<: *bao-client
+      BAO_TOKEN: dev-root
+      DEMO_TOKEN: demo-real-token
+    volumes:
+      - ./seed.sh:/seed.sh:ro
+      - openbao-certs:/certs:ro
+    networks: [backend]
+    depends_on:
+      openbao:
+        condition: service_healthy
+
+  agentguard:
+    build: ../..
+    command: ["start", "--policy", "/config/agentguard.yaml"]
+    environment:
+      AGENTGUARD_SECRET_BAO_TOKEN: demo-real-token
+    volumes:
+      - ./agentguard.yaml:/config/agentguard.yaml:ro
+      - openbao-certs:/openbao-certs:ro
+      - ca-public:/data/public
+    networks: [sandbox, backend]
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "test", "-f", "/data/public/bundle.pem"]
+      interval: 2s
+      retries: 30
+
+  # Stands in for your coding agent. It cannot reach OpenBao or the internet directly.
+  agent:
+    image: curlimages/curl:8.11.1
+    command: ["sleep", "infinity"]
+    environment:
+      HTTPS_PROXY: http://agentguard:8899
+      http_proxy: http://agentguard:8899
+      https_proxy: http://agentguard:8899
+      CURL_CA_BUNDLE: /ca/bundle.pem
+      BAO_TOKEN: ag_dummy_bao_token
+    volumes: ["ca-public:/ca:ro"]
+    networks: [sandbox]
+    depends_on:
+      agentguard:
+        condition: service_healthy
+
+networks:
+  sandbox:
+    internal: true
+  backend:
+    internal: true
+
+volumes:
+  openbao-certs:
+  ca-public:
