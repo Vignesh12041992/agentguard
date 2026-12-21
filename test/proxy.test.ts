@@ -46,7 +46,16 @@ test('egress proxy end to end', async (t) => {
 
   const policy = PolicySchema.parse({
     proxy: { port: 0, allowlist: ['localhost'] },
-    secrets: [{ dummy: DUMMY, targetHost: 'localhost', targetPort: port, source: 'env', envVar: 'AG_TEST_SECRET' }],
+    secrets: [
+      {
+        dummy: DUMMY,
+        targetHost: 'localhost',
+        targetPort: port,
+        targetPaths: ['/', '/gzip', '/repo.git/**'],
+        source: 'env',
+        envVar: 'AG_TEST_SECRET',
+      },
+    ],
     honeyTokens: [HONEY],
     firewall: {},
   });
@@ -137,10 +146,20 @@ test('egress proxy end to end', async (t) => {
     });
     await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));
     const otherPort = (other.address() as { port: number }).port;
-    await get(`https://localhost:${otherPort}/`, '-H', `Authorization: Bearer ${DUMMY}`);
+    const out = await get(`https://localhost:${otherPort}/`, '-H', `Authorization: Bearer ${DUMMY}`);
     other.closeAllConnections();
     other.close();
-    assert.deepEqual(seen, [`Bearer ${DUMMY}`]);
+    assert.match(out, /403/);
+    assert.match(out, /pinned API endpoint/);
+    assert.deepEqual(seen, []);
+  });
+
+  await t.test('refuses a dummy credential on a path outside its pinned API endpoint', async () => {
+    const before = received.length;
+    const out = await get(`${api}/other`, '-H', `Authorization: Bearer ${DUMMY}`);
+    assert.match(out, /403/);
+    assert.match(out, /not allowed on localhost\/other/);
+    assert.equal(received.length, before);
   });
 
   await t.test('only listens on loopback', async () => {

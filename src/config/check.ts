@@ -1,5 +1,5 @@
 /** Dry-run policy checks used by `agentguard-proxy check`. */
-import { checkAccess } from '../proxy/access.js';
+import { checkAccess, pathAllowed } from '../proxy/access.js';
 import { HostLimits, limitsFor } from '../proxy/limits.js';
 import { resolveSecret } from '../secrets/vault.js';
 import { isLockedDown } from './lockdown.js';
@@ -14,7 +14,7 @@ export interface RequestCheck {
   reason?: string;
   passthrough: boolean;
   requestLimit: HostLimits;
-  secret?: { name: string; available: boolean };
+  secret?: { name: string; available: boolean; pathAllowed: boolean };
   lockedDown: boolean;
 }
 
@@ -58,6 +58,7 @@ export function checkRequest(
       result.secret = {
         name: rule.keyringAccount ?? rule.envVar!,
         available: !!resolveSecret(rule),
+        pathAllowed: rule.targetPaths.some((pattern) => pathAllowed(requestPath, pattern)),
       };
     }
   }

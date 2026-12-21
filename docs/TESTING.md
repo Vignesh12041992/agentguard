@@ -78,6 +78,14 @@ curl.exe --ssl-no-revoke --cacert certs\ca.pem -X POST https://api.github.com/gi
 
 Expected: `POST /gists is not allowed on api.github.com`. Terminal A shows `[BLOCKED REQUEST]`, and nothing is sent to GitHub. `git push` through the proxy is refused the same way until you add a rule under `access` in `agentguard.yaml`.
 
+Try changing the endpoint to a path outside the token's pinned `targetPaths`:
+
+```powershell
+curl.exe -i --ssl-no-revoke --cacert certs\ca.pem https://api.github.com/other -H "Authorization: Bearer $env:GITHUB_TOKEN"
+```
+
+Expected: `403` and `dummy credential for GITHUB_TOKEN is not allowed on api.github.com/other`, with no request sent to GitHub.
+
 Dry-run the same checks without the proxy:
 
 ```powershell

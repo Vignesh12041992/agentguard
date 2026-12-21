@@ -49,12 +49,15 @@ limits: []
 secrets:
   - dummy: "ag_dummy_github_token"
     targetHost: "api.github.com"
+    # Only these API paths may receive the dummy or the real token.
+    targetPaths: ["/user", "/repos/**", "/graphql"]
     source: keyring            # keyring | env
     keyringService: "agentguard"
     keyringAccount: "GITHUB_TOKEN"
     agentEnv: ["GITHUB_TOKEN", "GH_TOKEN"]
   - dummy: "ag_dummy_github_token"
     targetHost: "github.com"   # git over HTTPS
+    targetPaths: ["/*/*/info/refs", "/*/*/git-upload-pack", "/*/*/git-receive-pack"]
     gitCredential: true
     source: keyring
     keyringService: "agentguard"

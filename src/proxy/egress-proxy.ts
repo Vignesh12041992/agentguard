@@ -6,7 +6,7 @@ import { audit } from '../audit/log.js';
 import { ignoreInGit, isLockedDown, lockDown } from '../config/lockdown.js';
 import { AgentGuardPolicy, hostMatches, normalizeHost, Paths, SecretRule } from '../config/policy.js';
 import { resolveSecret } from '../secrets/vault.js';
-import { checkAccess } from './access.js';
+import { checkAccess, pathAllowed } from './access.js';
 import { limitsFor, RateLimiter } from './limits.js';
 
 const REDACTED = '[REDACTED_BY_AGENTGUARD]';
@@ -138,7 +138,8 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     } catch {
       /* malformed escapes: the raw URL is still checked */
     }
-    const haystack = [target, body, ...headerTexts(req.headers)];
+    const headerValues = headerTexts(req.headers);
+    const haystack = [target, body, ...headerValues];
     if (policy.honeyTokens.some((honey) => haystack.some((text) => text.includes(honey)))) {
       console.error(`[CRITICAL ALERT] Honey token detected in request to ${host}! Locking down.`);
       lockDown(paths.stateDir, `proxy: honey token in request to ${host}`);
@@ -193,10 +194,39 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
       return refuse(403, refused);
     }
 
-    // 5. Blind secret injection (dummy -> real), only on the rule's own HTTPS host
+    // 5. Pin dummy credentials to their exact HTTPS host, port and API paths.
+    // A changed base URL or endpoint must never receive a real credential.
+    const presentedDummies = new Set<string>();
+    for (const text of headerValues) {
+      for (const rule of policy.secrets) {
+        if (text.includes(rule.dummy)) presentedDummies.add(rule.dummy);
+      }
+    }
+    if (presentedDummies.size > 0) {
+      const targetRules = rulesFor(url);
+      for (const dummy of presentedDummies) {
+        const rulesWithDummy = policy.secrets.filter((rule) => rule.dummy === dummy);
+        const usable = rulesWithDummy.some(
+          (rule) =>
+            targetRules.includes(rule) &&
+            rule.targetPaths.some((pattern) => pathAllowed(reqPath, pattern)),
+        );
+        if (!usable) {
+          const name = rulesWithDummy[0].keyringAccount ?? rulesWithDummy[0].envVar ?? 'secret';
+          console.warn(`[BLOCKED REQUEST] ${req.method} ${host}: dummy credential for ${name} is not allowed on ${reqPath}`);
+          return refuse(
+            403,
+            `dummy credential for ${name} is not allowed on ${host}${reqPath}. Use its pinned API endpoint.`,
+          );
+        }
+      }
+    }
+
+    // 6. Blind secret injection (dummy -> real), only on the rule's own HTTPS host and pinned paths
     const headers: Headers = { ...req.headers };
     let changed = false;
     for (const rule of rulesFor(url)) {
+      if (!rule.targetPaths.some((pattern) => pathAllowed(reqPath, pattern))) continue;
       for (const [key, value] of Object.entries(headers)) {
         if (typeof value !== 'string' || !headerTexts({ [key]: value }).some((t) => t.includes(rule.dummy))) continue;
         const real = resolveSecret(rule);
@@ -228,7 +258,7 @@ export async function startEgressProxy(policy: AgentGuardPolicy, paths: Paths, o
     return changed ? { headers } : {};
   };
 
-  // 6. Response scrubber: real secrets must never come back to the agent
+  // 7. Response scrubber: real secrets must never come back to the agent
   const beforeResponse = async (res: mockttp.requestSteps.PassThroughResponse, req: mockttp.CompletedRequest) => {
     const reqUrl = new URL(req.url);
     const secrets = rulesFor(reqUrl).map(resolveSecret).filter((s): s is string => !!s);

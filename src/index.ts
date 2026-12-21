@@ -216,7 +216,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
           `rate: ${limits.maxRequestsPerMinute === 0 ? 'off' : `${limits.maxRequestsPerMinute}/minute`}`,
       );
       if (result.secret) {
-        console.log(`Secret:  ${result.secret.name} (${result.secret.available ? 'available' : 'MISSING'})`);
+        const status = !result.secret.pathAllowed
+          ? 'not allowed on this path'
+          : result.secret.available
+            ? 'available'
+            : 'MISSING';
+        console.log(`Secret:  ${result.secret.name} (${status})`);
       }
       return;
     }

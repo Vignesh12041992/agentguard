@@ -31,6 +31,7 @@ const policy = PolicySchema.parse({
     {
       dummy: 'ag_dummy_github_token',
       targetHost: 'api.github.com',
+      targetPaths: ['/user'],
       source: 'env',
       envVar: 'AG_TEST_SECRET',
     },
@@ -39,13 +40,38 @@ const policy = PolicySchema.parse({
   firewall: {},
 });
 
+const secretBase = {
+  dummy: 'ag_dummy_github_token',
+  targetHost: 'api.github.com',
+  source: 'env' as const,
+  envVar: 'AG_TEST_SECRET',
+};
+
+test('secret rules default targetPaths to all paths and reject wildcard targetHost', () => {
+  const parsed = PolicySchema.parse({ proxy: { allowlist: ['api.github.com'] }, secrets: [secretBase], firewall: {} });
+  assert.deepEqual(parsed.secrets[0].targetPaths, ['/**']);
+  assert.throws(
+    () =>
+      PolicySchema.parse({
+        proxy: { allowlist: ['api.github.com'] },
+        secrets: [{ ...secretBase, targetHost: '*.github.com' }],
+        firewall: {},
+      }),
+    /wildcards are not allowed for secret targetHost/,
+  );
+});
+
 test('checkRequest mirrors proxy decisions without starting the proxy', () => {
   const allowed = checkRequest(policy, paths, 'get', 'https://api.github.com/user');
   assert.equal(allowed.allowed, true);
   assert.equal(allowed.host, 'api.github.com');
   assert.equal(allowed.path, '/user');
   assert.deepEqual(allowed.requestLimit, { maxBodyBytes: 512, maxRequestsPerMinute: 10 });
-  assert.deepEqual(allowed.secret, { name: 'AG_TEST_SECRET', available: true });
+  assert.deepEqual(allowed.secret, { name: 'AG_TEST_SECRET', available: true, pathAllowed: true });
+
+  const otherPath = checkRequest(policy, paths, 'GET', 'https://api.github.com/other');
+  assert.equal(otherPath.allowed, true);
+  assert.deepEqual(otherPath.secret, { name: 'AG_TEST_SECRET', available: true, pathAllowed: false });
 
   const blocked = checkRequest(policy, paths, 'POST', 'https://api.github.com/user?x=1');
   assert.equal(blocked.allowed, false);
@@ -111,6 +137,7 @@ limits:
 secrets:
   - dummy: ag_dummy_github_token
     targetHost: api.github.com
+    targetPaths: ["/user"]
     source: env
     envVar: AG_TEST_SECRET
 firewall: {}
@@ -134,6 +161,14 @@ firewall: {}
   assert.match(allowed.stdout, /Secret:  AG_TEST_SECRET \(available\)/);
   assert.match(allowed.stdout, /512 bytes\/request/);
   assert.ok(!allowed.stdout.includes('real-secret-value'));
+
+  const otherPath = spawnSync(
+    process.execPath,
+    [bin, 'check', '--policy', policyFile, 'GET', 'https://api.github.com/other'],
+    { encoding: 'utf-8', env },
+  );
+  assert.equal(otherPath.status, 0, otherPath.stderr);
+  assert.match(otherPath.stdout, /Secret:  AG_TEST_SECRET \(not allowed on this path\)/);
 
   const blocked = spawnSync(
     process.execPath,

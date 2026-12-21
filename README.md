@@ -104,7 +104,7 @@ Every command accepts `--policy <file>`. Without it: `AGENTGUARD_POLICY`, then `
 | `access[]` | Per-host `methods` and `paths` the agent may use. Replaces the default for that host |
 | `limits[]` | Per-host `maxBodyBytes` / `maxRequestsPerMinute` overrides. First matching entry wins |
 | `proxy.passthrough` | Reachable but **not inspected** (model API) |
-| `secrets[]` | `dummy`, `targetHost`, `targetPort` (443), `source` (`keyring`/`env`), `keyringService`, `keyringAccount`, `envVar`, `agentEnv`, `gitCredential` |
+| `secrets[]` | `dummy`, `targetHost` (exact host, no wildcards), `targetPort` (443), `targetPaths` (`["/**"]`), `source` (`keyring`/`env`), `keyringService`, `keyringAccount`, `envVar`, `agentEnv`, `gitCredential` |
 | `honeyTokens[]` | Fake credentials that trigger lockdown |
 | `firewall.blockedCommands` | Forbidden substrings |
 | `firewall.blockedCommandPatterns` | Forbidden regular expressions |
@@ -131,6 +131,28 @@ access:
 A blocked request is answered with `403`, naming the method and path, and logged as `[BLOCKED REQUEST]`.
 
 This narrows leaks but does not end them: data can still travel in the URL or headers of an allowed request (URL length is capped), and passthrough hosts are not checked.
+
+## API endpoint pinning
+
+A rogue agent can change its own base URL or SDK endpoint. Three checks stop that from leaking a real credential:
+
+- **Host allowlist.** The proxy only connects to hosts on `proxy.allowlist` (plus `proxy.passthrough`), and the `Host` header must match the TLS destination. Pointing the base URL at another host is refused before any secret is injected. Avoid wildcard hosts where you can.
+- **Exact secret host.** `secrets[].targetHost` must be an exact host (wildcards are rejected by the schema). The real secret is only injected for HTTPS requests to that host and `targetPort`.
+- **Pinned API paths.** `secrets[].targetPaths` lists the paths allowed to receive the dummy or the real secret:
+
+```yaml
+secrets:
+  - dummy: "ag_dummy_github_token"
+    targetHost: "api.github.com"
+    targetPaths: ["/user", "/repos/**", "/graphql"]
+    source: keyring
+    keyringAccount: "GITHUB_TOKEN"
+    agentEnv: ["GITHUB_TOKEN", "GH_TOKEN"]
+```
+
+Sending a dummy credential to any other host, port, protocol or path is refused with `403` and logged as `[BLOCKED REQUEST]`; the real secret is never injected there. `targetPaths` defaults to `["/**"]` for compatibility, so set narrow paths for each secret.
+
+Use `access[].paths` the same way to pin endpoints for requests that do not carry a secret. `check` shows `(not allowed on this path)` when a request is on a pinned secret's host but outside its `targetPaths`. Passthrough hosts are still not inspected.
 
 ## Request limits
 
@@ -159,7 +181,7 @@ node bin/agentguard-proxy.mjs check
 node bin/agentguard-proxy.mjs check POST https://api.github.com/repos/me/app/pulls
 ```
 
-The one-argument form defaults to `GET`. Output shows the host, ALLOWED or BLOCKED with the reason, the effective limits for that host, and whether a matching secret exists and is available. It never prints secret values. Exit code is `0` if the policy is valid / the request is allowed, `1` otherwise.
+The one-argument form defaults to `GET`. Output shows the host, ALLOWED or BLOCKED with the reason, the effective limits for that host, and whether a matching secret exists and is available (or `not allowed on this path`). It never prints secret values. Exit code is `0` if the policy is valid / the request is allowed, `1` otherwise.
 
 ## Audit log
 
@@ -244,6 +266,7 @@ Unlock: `docker compose exec agentguard node bin/agentguard-proxy.mjs unlock --p
 - **Local mode is cooperative.** A process can unset `HTTPS_PROXY` and connect directly. An agent running as your user can also read your keychain with its own code. Use Docker mode when that matters.
 - **The hook matches patterns.** A script file, string concatenation or encoding can get past it. A search over a whole folder can still surface lines from a `.env` file.
 - **Allowed hosts can receive data.** Keep write rules narrow and use a fine-grained token with the minimum scope. Read requests can still smuggle small amounts of data in URLs and headers.
+- **Default `targetPaths` is `/**`.** Pin each secret to the API paths it needs so a changed endpoint on the same host cannot receive the real token.
 - **Passthrough hosts are not inspected**, including by the honey-token check and lockdown.
 - **Honey tokens are matched literally** (plus HTTP Basic decoding). Re-encoded values are not detected.
 - **The audit log holds metadata.** It records hosts, paths, tool names and reasons, never secrets or query strings, but treat the file as sensitive. The proxy log streams to stdout; rotate or truncate `audit.jsonl` yourself.

@@ -10,11 +10,19 @@ const host = z
   .min(1)
   .transform((value) => normalizeHost(value));
 
+const exactHost = z
+  .string()
+  .min(1)
+  .transform((value) => normalizeHost(value))
+  .refine((value) => !value.includes('*'), 'wildcards are not allowed for secret targetHost');
+
 const SecretSchema = z
   .object({
     dummy: z.string().min(8).regex(/^[A-Za-z0-9_-]+$/, 'use letters, digits, _ or - only'),
-    targetHost: host,
+    targetHost: exactHost,
     targetPort: z.number().int().default(443),
+    /** API paths allowed to receive the dummy or real secret. Default all paths. */
+    targetPaths: z.array(z.string().startsWith('/')).min(1).default(['/**']),
     source: z.enum(['keyring', 'env']).default('keyring'),
     keyringService: z.string().default('agentguard'),
     keyringAccount: z.string().optional(),

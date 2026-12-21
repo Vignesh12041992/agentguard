@@ -9,6 +9,7 @@ secrets:
   - dummy: "ag_dummy_bao_token"
     targetHost: "openbao"
     targetPort: 8200
+    targetPaths: ["/v1/secret/**", "/v1/auth/token/lookup-self"]
     source: env
     envVar: "AGENTGUARD_SECRET_BAO_TOKEN"
 honeyTokens:
