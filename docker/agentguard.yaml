@@ -1,19 +1,30 @@
 # Policy for the container: no OS keychain, so secrets come from the environment.
 proxy:
   port: 8899
+  maxBodyBytes: 10485760
+  maxRequestsPerMinute: 0
   allowlist:
     - "github.com"
     - "api.github.com"
     - "registry.npmjs.org"
   passthrough:
     - "api.anthropic.com"
+# Hosts without an entry are read-only.
+access:
+  - host: "github.com"
+    allow:
+      - methods: [GET, HEAD]
+      - methods: [POST]
+        paths: ["/*/*/git-upload-pack"]
 secrets:
   - dummy: "ag_dummy_github_token"
     targetHost: "api.github.com"
+    targetPaths: ["/user", "/repos/**", "/graphql"]
     source: env
     envVar: "AGENTGUARD_SECRET_GITHUB_TOKEN"
   - dummy: "ag_dummy_github_token"
     targetHost: "github.com"
+    targetPaths: ["/*/*/git-upload-pack", "/*/*/git-receive-pack"]
     source: env
     envVar: "AGENTGUARD_SECRET_GITHUB_TOKEN"
 honeyTokens:

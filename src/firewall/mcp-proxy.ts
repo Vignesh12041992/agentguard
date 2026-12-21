@@ -1,6 +1,7 @@
 /** Transparent stdio wrapper around an MCP server: agent <-> AgentGuard <-> server. */
 import readline from 'node:readline';
 import spawn from 'cross-spawn';
+import { audit } from '../audit/log.js';
 import { isLockedDown, lockDown } from '../config/lockdown.js';
 import type { AgentGuardPolicy } from '../config/policy.js';
 import { resolveSecret } from '../secrets/vault.js';
@@ -10,19 +11,33 @@ import { evaluateToolCall } from './rules.js';
 export function inspectMessage(msg: any, policy: AgentGuardPolicy, stateDir: string): object | null {
   if (!msg || !['tools/call', 'resources/read', 'prompts/get'].includes(msg.method)) return null;
 
+  const params = msg.params ?? {};
+  const tool = String(params.name ?? msg.method);
   let reason: string | undefined;
   if (isLockedDown(stateDir)) {
     reason = 'AgentGuard is locked down.';
   } else {
-    const params = msg.params ?? {};
-    const tool = String(params.name ?? msg.method);
     const verdict = evaluateToolCall(tool, params.arguments ?? params, policy);
     if (!verdict.allowed) {
       reason = verdict.reason;
-      if (verdict.honey) lockDown(stateDir, `mcp: honey token in ${tool} call`);
+      if (verdict.honey) {
+        lockDown(stateDir, `mcp: honey token in ${tool} call`);
+        audit(stateDir, {
+          layer: 'mcp',
+          action: 'honey.detected',
+          outcome: 'blocked',
+          tool,
+          reason: 'honey token in tool call',
+        });
+        audit(stateDir, { layer: 'mcp', action: 'lockdown', tool, reason: 'honey token in tool call' });
+      }
     }
   }
-  if (!reason) return null;
+  if (!reason) {
+    audit(stateDir, { layer: 'mcp', action: 'tool.allowed', outcome: 'allowed', tool });
+    return null;
+  }
+  audit(stateDir, { layer: 'mcp', action: 'tool.blocked', outcome: 'blocked', tool, reason });
   return {
     jsonrpc: '2.0',
     id: msg.id,
@@ -60,7 +75,14 @@ export function startMcpProxy(policy: AgentGuardPolicy, stateDir: string, comman
 
   // Scrub real secrets from anything the server says back.
   readline.createInterface({ input: child.stdout! }).on('line', (line) => {
-    for (const secret of secrets) line = line.replaceAll(secret, '[REDACTED_BY_AGENTGUARD]');
+    let scrubbed = false;
+    for (const secret of secrets) {
+      if (line.includes(secret)) {
+        line = line.replaceAll(secret, '[REDACTED_BY_AGENTGUARD]');
+        scrubbed = true;
+      }
+    }
+    if (scrubbed) audit(stateDir, { layer: 'mcp', action: 'response.scrubbed', outcome: 'allowed' });
     process.stdout.write(line + '\n');
   });
 }

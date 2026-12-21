@@ -10,11 +10,19 @@ const host = z
   .min(1)
   .transform((value) => normalizeHost(value));
 
+const exactHost = z
+  .string()
+  .min(1)
+  .transform((value) => normalizeHost(value))
+  .refine((value) => !value.includes('*'), 'wildcards are not allowed for secret targetHost');
+
 const SecretSchema = z
   .object({
     dummy: z.string().min(8).regex(/^[A-Za-z0-9_-]+$/, 'use letters, digits, _ or - only'),
-    targetHost: host,
+    targetHost: exactHost,
     targetPort: z.number().int().default(443),
+    /** API paths allowed to receive the dummy or real secret. Default all paths. */
+    targetPaths: z.array(z.string().startsWith('/')).min(1).default(['/**']),
     source: z.enum(['keyring', 'env']).default('keyring'),
     keyringService: z.string().default('agentguard'),
     keyringAccount: z.string().optional(),
@@ -26,6 +34,18 @@ const SecretSchema = z
   .refine((s) => (s.source === 'keyring' ? !!s.keyringAccount : !!s.envVar), {
     message: 'keyring secrets need keyringAccount; env secrets need envVar',
   });
+
+const method = z.string().min(1).transform((value) => value.toUpperCase());
+
+const AccessSchema = z.object({
+  host,
+  allow: z.array(
+    z.object({
+      methods: z.array(method).min(1),
+      paths: z.array(z.string().startsWith('/')).min(1).default(['/**']),
+    }),
+  ),
+});
 
 const regex = z.string().refine((value) => {
   try {
@@ -44,7 +64,24 @@ export const PolicySchema = z.object({
     passthrough: z.array(host).default([]),
     /** Extra PEM CA files to trust for upstream servers, relative to the policy file. */
     upstreamCAs: z.array(z.string().min(1)).default([]),
+    /** Methods for hosts without an `access` entry. Read-only unless changed. */
+    defaultMethods: z.array(method).default(['GET', 'HEAD', 'OPTIONS']),
+    maxUrlLength: z.number().int().positive().default(2048),
+    /** Request body cap in bytes for every host unless overridden. 0 disables. */
+    maxBodyBytes: z.number().int().nonnegative().default(10 * 1024 * 1024),
+    /** Requests per minute per host. 0 disables. */
+    maxRequestsPerMinute: z.number().int().nonnegative().default(0),
   }),
+  access: z.array(AccessSchema).default([]),
+  limits: z
+    .array(
+      z.object({
+        host,
+        maxBodyBytes: z.number().int().nonnegative().optional(),
+        maxRequestsPerMinute: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .default([]),
   secrets: z.array(SecretSchema).default([]),
   honeyTokens: z.array(z.string().min(8)).default([]),
   firewall: z.object({

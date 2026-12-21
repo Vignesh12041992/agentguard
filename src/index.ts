@@ -17,6 +17,7 @@ const USAGE = `agentguard-proxy <command> [--policy <file>]
   secret set <ACCOUNT>    Store a real secret in the OS keychain (prompts)
   secret delete <ACCOUNT>
   mcp -- <cmd> [args]     Wrap a stdio MCP server
+  check [METHOD] <URL>    Validate the policy or dry-run one request
   status                  Show policy, stored secrets and lockdown state
   unlock                  Clear a honey-token lockdown`;
 
@@ -180,11 +181,56 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       const { startMcpProxy } = await import('./firewall/mcp-proxy.js');
       return startMcpProxy(policy, paths.stateDir, rest[0], rest.slice(1));
     }
+    case 'check': {
+      const { checkRequest, summarizePolicy } = await import('./config/check.js');
+      if (args.length === 0) {
+        const summary = summarizePolicy(policy, paths);
+        console.log(`Policy OK: ${summary.policyFile}`);
+        console.log(`Allowlist: ${summary.allowlist} host(s), passthrough: ${summary.passthrough} host(s)`);
+        console.log(`Access rules: ${summary.accessHosts} host(s); limit overrides: ${summary.limitHosts}`);
+        console.log(
+          `Default limits: ${summary.defaultBodyLimit === 0 ? 'no body cap' : `${summary.defaultBodyLimit} bytes/request`}, ` +
+            `rate: ${summary.defaultRateLimit === 0 ? 'off' : `${summary.defaultRateLimit}/minute`}`,
+        );
+        console.log(`Secrets: ${summary.secrets.total} configured, ${summary.secrets.available} available`);
+        console.log(`Lockdown: ${summary.lockedDown ? 'YES' : 'no'}`);
+        return;
+      }
+      if (args.length > 2) throw new Error('Usage: agentguard-proxy check [METHOD] <URL>');
+      const method = args.length === 2 ? args[0] : 'GET';
+      const url = args.length === 2 ? args[1] : args[0];
+      const result = checkRequest(policy, paths, method, url);
+      console.log(`Request: ${result.method} ${result.url}`);
+      console.log(`Host:    ${result.host}`);
+      if (result.allowed) {
+        console.log(
+          `Access:  ALLOWED${result.passthrough ? ' (passthrough: tunnelled without inspection)' : ''}`,
+        );
+      } else {
+        console.log(`Access:  BLOCKED - ${result.reason}`);
+        process.exitCode = 1;
+      }
+      const limits = result.requestLimit;
+      console.log(
+        `Limits:  ${limits.maxBodyBytes === 0 ? 'no body cap' : `${limits.maxBodyBytes} bytes/request`}, ` +
+          `rate: ${limits.maxRequestsPerMinute === 0 ? 'off' : `${limits.maxRequestsPerMinute}/minute`}`,
+      );
+      if (result.secret) {
+        const status = !result.secret.pathAllowed
+          ? 'not allowed on this path'
+          : result.secret.available
+            ? 'available'
+            : 'MISSING';
+        console.log(`Secret:  ${result.secret.name} (${status})`);
+      }
+      return;
+    }
     case 'status': {
       const { resolveSecret } = await import('./secrets/vault.js');
       console.log(`Policy:   ${policyFile}`);
       console.log(`Proxy:    port ${policy.proxy.port} (${(await portOpen(policy.proxy.port)) ? 'running' : 'stopped'})`);
       console.log(`Lockdown: ${isLockedDown(paths.stateDir) ? 'YES' : 'no'}`);
+      console.log(`Audit:    ${path.join(paths.stateDir, 'audit.jsonl')}`);
       for (const rule of policy.secrets) {
         const name = rule.keyringAccount ?? rule.envVar;
         console.log(`Secret:   ${name} -> ${rule.targetHost}: ${resolveSecret(rule) ? 'available' : 'MISSING'}`);

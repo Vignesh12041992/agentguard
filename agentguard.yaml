@@ -11,6 +11,10 @@ proxy:
     - "codeload.github.com"
     - "objects.githubusercontent.com"
     - "registry.npmjs.org"
+  # Request body cap in bytes for every host; 0 disables. Override under `limits`.
+  maxBodyBytes: 10485760
+  # Requests per minute for every host; 0 disables. Override under `limits`.
+  maxRequestsPerMinute: 0
   # Allowed, but tunnelled WITHOUT inspection. Use for the model API: your
   # conversation (which may quote this file) must not trip the honey token.
   passthrough:
@@ -18,17 +22,42 @@ proxy:
     - "platform.claude.com"
     - "claude.ai"
 
+# What the agent may DO on a host. Hosts not listed here are read-only
+# (proxy.defaultMethods). `*` is one path segment, `**` is any number.
+access:
+  - host: "github.com"
+    allow:
+      - methods: [GET, HEAD]
+      - methods: [POST]            # needed for git clone and fetch
+        paths: ["/*/*/git-upload-pack"]
+  # Example: let the agent open pull requests on one repository.
+  # - host: "api.github.com"
+  #   allow:
+  #     - methods: [GET, HEAD]
+  #     - methods: [POST]
+  #       paths: ["/repos/YOUR_NAME/YOUR_REPO/pulls"]
+
+# Per-host overrides for the proxy request limits. The first matching entry
+# replaces both defaults for that host. Applies to inspected hosts only.
+limits: []
+#  - host: "api.github.com"
+#    maxBodyBytes: 1048576
+#    maxRequestsPerMinute: 30
+
 # The agent only ever sees `dummy`. The proxy swaps in the real value, only for
 # HTTPS requests to `targetHost`.
 secrets:
   - dummy: "ag_dummy_github_token"
     targetHost: "api.github.com"
+    # Only these API paths may receive the dummy or the real token.
+    targetPaths: ["/user", "/repos/**", "/graphql"]
     source: keyring            # keyring | env
     keyringService: "agentguard"
     keyringAccount: "GITHUB_TOKEN"
     agentEnv: ["GITHUB_TOKEN", "GH_TOKEN"]
   - dummy: "ag_dummy_github_token"
     targetHost: "github.com"   # git over HTTPS
+    targetPaths: ["/*/*/info/refs", "/*/*/git-upload-pack", "/*/*/git-receive-pack"]
     gitCredential: true
     source: keyring
     keyringService: "agentguard"
@@ -64,5 +93,7 @@ firewall:
     - ".claude/settings.local.json"
     - ".agentguard"
     - "bin/agentguard-hook.mjs"
+    - "dist/audit"
     - "dist/firewall"
     - "dist/config"
+    - "dist/proxy"

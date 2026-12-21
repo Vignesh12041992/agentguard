@@ -46,7 +46,16 @@ test('egress proxy end to end', async (t) => {
 
   const policy = PolicySchema.parse({
     proxy: { port: 0, allowlist: ['localhost'] },
-    secrets: [{ dummy: DUMMY, targetHost: 'localhost', targetPort: port, source: 'env', envVar: 'AG_TEST_SECRET' }],
+    secrets: [
+      {
+        dummy: DUMMY,
+        targetHost: 'localhost',
+        targetPort: port,
+        targetPaths: ['/', '/gzip', '/repo.git/**'],
+        source: 'env',
+        envVar: 'AG_TEST_SECRET',
+      },
+    ],
     honeyTokens: [HONEY],
     firewall: {},
   });
@@ -73,6 +82,24 @@ test('egress proxy end to end', async (t) => {
     assert.ok(!out.includes(SECRET));
   });
 
+  await t.test('writes audit events without secrets or query strings', async () => {
+    const logFile = path.join(paths.stateDir, 'audit.jsonl');
+    const raw = fs.readFileSync(logFile, 'utf-8');
+    assert.ok(!raw.includes(SECRET));
+    assert.ok(!raw.includes(DUMMY));
+    const events = raw.trim().split('\n').map((line) => JSON.parse(line));
+    assert.ok(events.some((e) => e.layer === 'proxy' && e.action === 'request.allowed' && e.host === 'localhost'));
+    assert.ok(events.some((e) => e.action === 'secret.injected' && e.secret === 'AG_TEST_SECRET'));
+    assert.ok(events.some((e) => e.action === 'response.scrubbed' && e.path === '/'));
+
+    await get(`${api}/?token=query-secret-value`, '-H', `Authorization: Bearer ${DUMMY}`);
+    await get('http://not-allowed.invalid/?token=query-secret-value');
+    const after = fs.readFileSync(logFile, 'utf-8');
+    assert.ok(!after.includes('query-secret-value'));
+    const blocked = after.trim().split('\n').map((line) => JSON.parse(line)).filter((e) => e.outcome === 'blocked');
+    assert.ok(blocked.some((e) => e.status === 403 && /blocked by policy/.test(e.reason)));
+  });
+
   await t.test('injects into HTTP Basic (git) and scrubs compressed bodies and headers', async () => {
     const out = await get(`${api}/gzip`, '-u', `x-access-token:${DUMMY}`);
     const real = Buffer.from(`x-access-token:${SECRET}`).toString('base64');
@@ -86,6 +113,16 @@ test('egress proxy end to end', async (t) => {
       const out = await get(`${api}/`, '-H', `Authorization: Bearer ${DUMMY}`);
       assert.ok(!out.includes(SECRET));
     }
+  });
+
+  await t.test('refused requests never reach the server, and carry no real token', async () => {
+    const before = received.length;
+    const auth = ['-H', `Authorization: Bearer ${DUMMY}`];
+    assert.match(await get(`${api}/gists`, '-X', 'POST', '-d', 'stolen=data', ...auth), /is not allowed/);
+    assert.match(await get(`${api}/x`, '-X', 'DELETE', ...auth), /is not allowed/);
+    assert.match(await get(`${api}/x`, '-X', 'GET', '-d', 'hidden', ...auth), /may not carry a body/);
+    assert.match(await get(`${api}/a/../b`, '--path-as-is', ...auth), /segments/);
+    assert.equal(received.length, before);
   });
 
   await t.test('blocks hosts that are not on the allowlist', async () => {
@@ -109,10 +146,20 @@ test('egress proxy end to end', async (t) => {
     });
     await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));
     const otherPort = (other.address() as { port: number }).port;
-    await get(`https://localhost:${otherPort}/`, '-H', `Authorization: Bearer ${DUMMY}`);
+    const out = await get(`https://localhost:${otherPort}/`, '-H', `Authorization: Bearer ${DUMMY}`);
     other.closeAllConnections();
     other.close();
-    assert.deepEqual(seen, [`Bearer ${DUMMY}`]);
+    assert.match(out, /403/);
+    assert.match(out, /pinned API endpoint/);
+    assert.deepEqual(seen, []);
+  });
+
+  await t.test('refuses a dummy credential on a path outside its pinned API endpoint', async () => {
+    const before = received.length;
+    const out = await get(`${api}/other`, '-H', `Authorization: Bearer ${DUMMY}`);
+    assert.match(out, /403/);
+    assert.match(out, /not allowed on localhost\/other/);
+    assert.equal(received.length, before);
   });
 
   await t.test('only listens on loopback', async () => {
@@ -169,5 +216,76 @@ test('egress proxy end to end', async (t) => {
     assert.match(await get(`${api}/`, '-H', `Authorization: Basic ${encoded}`), /honey token detected/);
     assert.ok(isLockedDown(paths.stateDir));
     assert.match(await get(`${api}/`), /locked down/);
+    const actions = fs
+      .readFileSync(path.join(paths.stateDir, 'audit.jsonl'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).action);
+    assert.ok(actions.includes('honey.detected'));
+    assert.ok(actions.includes('lockdown'));
   });
+});
+
+test('per-host request limits cap body size and rate', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-limits-'));
+  delete process.env.AGENTGUARD_HOST;
+  const ca = await mockttp.generateCACertificate();
+  let hits = 0;
+  const upstream = https.createServer({ key: ca.key, cert: ca.cert }, (_req, res) => {
+    hits++;
+    res.end('ok');
+  });
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  const port = (upstream.address() as { port: number }).port;
+  const policy = PolicySchema.parse({
+    proxy: { port: 18895, allowlist: ['localhost'], maxBodyBytes: 100, maxRequestsPerMinute: 0 },
+    access: [{ host: 'localhost', allow: [{ methods: ['GET', 'POST'], paths: ['/**'] }] }],
+    limits: [{ host: 'localhost', maxRequestsPerMinute: 4 }],
+    firewall: {},
+  });
+  const paths = resolvePaths(path.join(dir, 'agentguard.yaml'));
+  const proxy = await startEgressProxy(policy, paths, { upstream: { ignoreHostHttpsErrors: ['localhost'] } });
+  t.after(async () => {
+    await proxy.stop();
+    upstream.closeAllConnections();
+    upstream.close();
+  });
+
+  const run = async (...extra: string[]) => {
+    const args = ['-sS', '-i', '-x', 'http://127.0.0.1:18895', '--noproxy', '', '--cacert', path.join(paths.certDir, 'ca.pem')];
+    if (process.platform === 'win32') args.push('--ssl-no-revoke');
+    return (await curl('curl', [...args, ...extra], { timeout: 20000 })).stdout;
+  };
+  const api = `https://localhost:${port}/`;
+
+  // Declared Content-Length over the cap is refused before reaching the upstream.
+  assert.match(await run(api, '-X', 'POST', '-d', 'x'.repeat(200)), /413/);
+  // Compressed body under the declared cap but over the decoded cap is refused too.
+  const gz = path.join(dir, 'big.gz');
+  fs.writeFileSync(gz, zlib.gzipSync('x'.repeat(1000)));
+  assert.match(
+    await run(api, '-X', 'POST', '-H', 'Content-Encoding: gzip', '--data-binary', `@${gz}`),
+    /413/,
+  );
+  assert.equal(hits, 0);
+
+  // One slot was used by the compressed request; three allowed requests remain this minute.
+  assert.match(await run(api, '-X', 'POST', '-d', 'ok'), /200/);
+  assert.match(await run(api), /200/);
+  assert.match(await run(api), /200/);
+  assert.equal(hits, 3);
+
+  const limited = await run(api);
+  assert.match(limited, /429/);
+  assert.match(limited, /retry-after: 60/i);
+  assert.match(limited, /rate limit exceeded for localhost/);
+  assert.equal(hits, 3);
+
+  const auditEvents = fs
+    .readFileSync(path.join(paths.stateDir, 'audit.jsonl'), 'utf-8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.ok(auditEvents.some((e) => e.action === 'request.blocked' && e.status === 413));
+  assert.ok(auditEvents.some((e) => e.action === 'request.blocked' && e.status === 429));
 });
