@@ -6,7 +6,7 @@ import readline from 'node:readline';
 import { Writable } from 'node:stream';
 import spawn from 'cross-spawn';
 import { isLockedDown, unlock } from './config/lockdown.js';
-import { findPolicyFile, loadPolicy, packageRoot, resolvePaths, AgentGuardPolicy, Paths } from './config/policy.js';
+import { defaultPolicyText, findPolicyFile, loadPolicy, resolvePaths, AgentGuardPolicy, Paths } from './config/policy.js';
 
 const USAGE = `agentguard-proxy <command> [--policy <file>]
 
@@ -101,7 +101,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   if (command === 'init') {
     const target = path.resolve(explicit ?? 'agentguard.yaml');
     if (!fs.existsSync(target)) {
-      fs.copyFileSync(path.join(packageRoot, 'agentguard.yaml'), target);
+      fs.writeFileSync(target, defaultPolicyText());
       console.log(`Created ${target}`);
     }
     const { ensureCertificates } = await import('./proxy/egress-proxy.js');
