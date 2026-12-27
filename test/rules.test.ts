@@ -56,3 +56,28 @@ test('detects honey tokens anywhere in the input', () => {
   const verdict = evaluateToolCall('mcp__x__send', { body: { nested: [`k=${honey}`] } }, policy);
   assert.equal(verdict.allowed === false && verdict.honey, true);
 });
+
+test('the CLI cannot be reached by another route', () => {
+  for (const command of [
+    'node dist/index.js unlock', 'npm start -- unlock', 'npm run dev -- unlock', 'npx tsx src/index.ts unlock',
+    'agentguard-proxy --policy x.yaml unlock', './agentguard-proxy-linux-x64 unlock',
+    '.\\agentguard-proxy-win32-x64.exe secret delete GITHUB_TOKEN',
+    'node -e "require(\'./dist/config/lockdown.js\').unlock(\'.agentguard\')"',
+    'echo x > dist/index.js', 'cp evil.js dist/secrets/vault.js',
+  ]) assert.equal(allowed('Bash', { command }), false, command);
+});
+
+test('blocks glob, refspec and bulk-delete routes', () => {
+  for (const command of [
+    'cat .en*', 'cat .e?v', 'cat ~/.ss*/id_rsa', 'find . -delete', 'find . -name x -exec rm {} +',
+    'git clean -fdx', 'git checkout -- .', 'git checkout .', 'git restore .', 'git push origin +main',
+  ]) assert.equal(allowed('Bash', { command }), false, command);
+});
+
+test('the stricter rules leave everyday commands alone', () => {
+  for (const command of [
+    'ls *', 'grep ".*" src/index.ts', 'cat *.md', 'git clean -n', 'git checkout main', 'git restore --staged .',
+    'git checkout ./src/a.ts', 'git push origin main', 'find . -name "*.ts"', 'npm start', 'npm test',
+    'git commit -m "add unlock docs"', 'cat /work/agentguard/docs/secret.md',
+  ]) assert.equal(allowed('Bash', { command }), true, command);
+});
