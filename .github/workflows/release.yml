@@ -16,4 +16,11 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm ci
-      - run: npm publish --access public
+      # The first publish is manual, so the release for it must not publish twice.
+      - run: |
+          v=$(node -p "require('./package.json').version")
+          if npm view "agentguard-proxy@$v" version 2>/dev/null | grep -q .; then
+            echo "$v is already on npm"
+          else
+            npm publish --access public
+          fi

@@ -23,6 +23,25 @@ function segments(value: string): string[] {
     .filter((s) => s !== '' && s !== '.');
 }
 
+const GLOB = /[*?\[]/;
+
+/** Would a shell glob such as ".en*" or ".s?h" expand to this name? */
+function globHits(glob: string, name: string): boolean {
+  // Ask for two literal characters, so that "*" or a regex ".*" is not a hit.
+  if (!GLOB.test(glob) || glob.replace(/\[[^\]]*\]|[*?.]/g, '').length < 2) return false;
+  // Shells do not let a leading wildcard match a dotfile.
+  if (name.startsWith('.') && !glob.startsWith('.')) return false;
+  const source = glob
+    .replace(/[.+^${}()|\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  try {
+    return new RegExp(`^${source}$`).test(name);
+  } catch {
+    return false;
+  }
+}
+
 /** Segment-aware match, so ".env" blocks "a/.env.local" but not "process.env". */
 export function pathMatches(candidate: string, rule: string): boolean {
   const have = segments(candidate);
@@ -30,9 +49,11 @@ export function pathMatches(candidate: string, rule: string): boolean {
   if (want.length === 0) return false;
   return have.some((_, start) =>
     want.every((w, i) => {
+      const raw = have[start + i];
+      if (raw === undefined) return false;
+      if (globHits(raw, w)) return true;
       // Trailing globs and Windows-ignored trailing dots/spaces.
-      const s = have[start + i]?.replace(/[*?. ]+$/, '');
-      if (s === undefined) return false;
+      const s = raw.replace(/[*?. ]+$/, '');
       return s === w || (s.startsWith(`${w}.`) && !TEMPLATE_SUFFIX.test(s));
     }),
   );
@@ -64,6 +85,22 @@ function commandTokens(command: string): string[] {
   return command.replace(/["'`]/g, '').split(/[\s;|&<>()=,{}]+/).filter(Boolean);
 }
 
+// Every way of starting the CLI: installed, npx, standalone binary, from source, npm scripts.
+const CLI =
+  /\bagentguard(-proxy)?(-(win32|darwin|linux)-(x64|arm64))?(\.exe|\.mjs|\.cmd|\.ps1)?(?![\w/\\.-])|\bagentguard(-proxy)?@|\b(dist|src)[\\/]+(index\.(js|ts)|config[\\/]+lockdown)|\bnpm\s+(start|run(-script)?\s+(start|dev))\b/i;
+const OPERATOR_ONLY = /(?<![\w-])(unlock|secret)(?![\w-])/i;
+
+/** True if the command starts the CLI and then asks for an operator-only action. */
+function runsOperatorCommand(command: string): boolean {
+  return command
+    .replace(/["']/g, '')
+    .split(/\n|;|&&|\|\|/)
+    .some((line) => {
+      const cli = CLI.exec(line);
+      return !!cli && OPERATOR_ONLY.test(line.slice(cli.index));
+    });
+}
+
 function checkCommand(command: string, policy: AgentGuardPolicy): Verdict {
   const flat = command.replace(/\s+/g, ' ').toLowerCase();
   for (const blocked of policy.firewall.blockedCommands) {
@@ -79,7 +116,7 @@ function checkCommand(command: string, policy: AgentGuardPolicy): Verdict {
       }
     }
   }
-  if (/\bagentguard(-proxy)?(\.mjs)?(@[\w.^~-]+)?["']?\s+(unlock|secret)\b/i.test(command)) {
+  if (runsOperatorCommand(command)) {
     return deny('Only the human operator may run "agentguard-proxy unlock" or "agentguard-proxy secret".');
   }
   const tokens = commandTokens(command);

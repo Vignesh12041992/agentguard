@@ -4,7 +4,7 @@ A lightweight, zero-trust egress and policy proxy for AI coding agents (Claude C
 
 Your agent gets a **dummy** token. AgentGuard swaps in the real one on the way out, only for the host it belongs to, and removes it from the response on the way back.
 
-> **Status: v0.1, early.** It reduces accidents and raises the cost of misuse. It is not a sandbox. Read [Security model](#security-model) before relying on it.
+> **Status: v0.2, early.** It reduces accidents and raises the cost of misuse. It is not a sandbox. Read [Security model](#security-model) before relying on it.
 
 ## How it works
 
@@ -36,9 +36,30 @@ All three read the same `agentguard.yaml` and share one lockdown state.
 - Windows, macOS or Linux. Secrets go in Windows Credential Manager, macOS Keychain or Linux Secret Service. On headless Linux or in containers, use `source: env`.
 - Docker (optional, for enforced isolation)
 
-## Quick start with npx
+## Quick start from source
 
-> Available once the package is published to npm (see [Releasing](#releasing)). It is named `agentguard-proxy` because npm already has an `agent-guard` package and rejects look-alike names.
+```bash
+git clone https://github.com/Vignesh12041992/agentguard
+cd agentguard
+npm install                                        # also builds dist/
+node bin/agentguard-proxy.mjs init                       # creates the local root CA
+node bin/agentguard-proxy.mjs secret set GITHUB_TOKEN    # hidden prompt
+node bin/agentguard-proxy.mjs start                      # leave running
+```
+
+In a second terminal:
+
+```bash
+node bin/agentguard-proxy.mjs run -- claude
+```
+
+`run` sets the proxy, CA and dummy-token variables for that process only. `npm link` lets you type `agentguard-proxy` instead of `node bin/agentguard-proxy.mjs`.
+
+Full walkthrough with expected output: [docs/TESTING.md](docs/TESTING.md).
+
+## Quick start with npx (after the first release)
+
+> **Not available yet.** Use the source install above until the package is published to npm (see [Releasing](#releasing)). It is named `agentguard-proxy` because npm already has an `agent-guard` package and rejects look-alike names.
 
 In your project folder:
 
@@ -53,7 +74,7 @@ npx agentguard-proxy run -- claude              # second terminal
 
 ## Standalone binaries (no Node.js needed)
 
-Every GitHub release includes standalone executables built by [binaries.yml](.github/workflows/binaries.yml) for:
+**There is no release yet.** Each GitHub release will include standalone executables built by [binaries.yml](.github/workflows/binaries.yml) for:
 
 - Windows: `win32-x64`, `win32-arm64`
 - macOS: `darwin-x64`, `darwin-arm64`
@@ -77,27 +98,6 @@ For the Claude Code hook, use the full path to `agentguard-hook-win32-x64.exe` (
 
 Build the binaries yourself with `npm run build:bin` (output in `dist-bin/`). CI also builds downloadable artifacts on pushes to `main`, on pull requests that touch the build, and when you start the workflow manually from the Actions tab.
 
-## Quick start from source
-
-```bash
-git clone https://github.com/Vignesh12041992/agentguard
-cd agentguard
-npm install                                        # also builds dist/
-node bin/agentguard-proxy.mjs init                       # creates the local root CA
-node bin/agentguard-proxy.mjs secret set GITHUB_TOKEN    # hidden prompt
-node bin/agentguard-proxy.mjs start                      # leave running
-```
-
-In a second terminal:
-
-```bash
-node bin/agentguard-proxy.mjs run -- claude
-```
-
-`run` sets the proxy, CA and dummy-token variables for that process only. `npm link` lets you type `agentguard-proxy` instead of `node bin/agentguard-proxy.mjs`.
-
-Full walkthrough with expected output: [docs/TESTING.md](docs/TESTING.md).
-
 ## Commands
 
 | Command | Purpose |
@@ -110,7 +110,7 @@ Full walkthrough with expected output: [docs/TESTING.md](docs/TESTING.md).
 | `mcp -- <cmd>` | Wrap a stdio MCP server |
 | `check [METHOD] <URL>` | Validate the policy, or dry-run one request against it |
 | `status` | Policy file, proxy, lockdown and secret availability |
-| `unlock` | Clear a honey-token lockdown |
+| `unlock` | Clear a honey-token lockdown (interactive terminal only) |
 
 Every command accepts `--policy <file>`. Without it: `AGENTGUARD_POLICY`, then `./agentguard.yaml`, then `~/.agentguard/agentguard.yaml`.
 
@@ -290,7 +290,7 @@ Unlock: `docker compose exec agentguard node bin/agentguard-proxy.mjs unlock --p
 **What it does not do:**
 
 - **Local mode is cooperative.** A process can unset `HTTPS_PROXY` and connect directly. An agent running as your user can also read your keychain with its own code. Use Docker mode when that matters.
-- **The hook matches patterns.** A script file, string concatenation or encoding can get past it. A search over a whole folder can still surface lines from a `.env` file.
+- **The hook matches patterns.** A script file, string concatenation or encoding can get past it, and so can changing directory before touching a protected file. A search over a whole folder can still surface lines from a `.env` file.
 - **Allowed hosts can receive data.** Keep write rules narrow and use a fine-grained token with the minimum scope. Read requests can still smuggle small amounts of data in URLs and headers.
 - **Default `targetPaths` is `/**`.** Pin each secret to the API paths it needs so a changed endpoint on the same host cannot receive the real token.
 - **Passthrough hosts are not inspected**, including by the honey-token check and lockdown.
@@ -347,6 +347,8 @@ The first publish is manual, from your machine:
 npm login
 npm publish --access public
 ```
+
+Publish to npm before creating the GitHub release for the same version; `release.yml` then skips it.
 
 Then, on npmjs.com, open the package settings and add this GitHub repository with workflow `release.yml` as a **trusted publisher**. After that, publishing a GitHub release runs [release.yml](.github/workflows/release.yml), with no stored token. The same release triggers [binaries.yml](.github/workflows/binaries.yml), which attaches the standalone executables to the release. Bump `version` in `package.json` first.
 

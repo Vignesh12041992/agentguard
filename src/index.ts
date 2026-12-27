@@ -238,6 +238,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       return;
     }
     case 'unlock':
+      // Agents run commands without a terminal. This holds even if the hook misses one.
+      if (!process.stdin.isTTY) throw new Error('unlock must be run by a person in an interactive terminal.');
       unlock(paths.stateDir);
       return console.log('Lockdown cleared.');
     default:

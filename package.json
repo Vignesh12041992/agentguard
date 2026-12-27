@@ -1,6 +1,6 @@
 {
   "name": "agentguard-proxy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-trust egress and policy proxy for AI coding agents",
   "type": "module",
   "bin": {
@@ -21,6 +21,7 @@
     "build": "tsc",
     "build:bin": "node scripts/build-bin.mjs",
     "smoke:bin": "node scripts/smoke-bin.mjs",
+    "verify:live": "node scripts/verify-live.mjs",
     "prepare": "tsc",
     "start": "node bin/agentguard-proxy.mjs start",
     "dev": "tsx src/index.ts start",

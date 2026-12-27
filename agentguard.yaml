@@ -80,6 +80,10 @@ firewall:
     - '\brm\b(?=.*\s(-r\b|--recursive))(?=.*\s(-f\b|--force))'  # rm -r -f
     - '\bgit\s+push\b.*\s(--force\b(?!-)|-f\b)'            # force push
     - '\bremove-item\b(?=.*-recurse)(?=.*-force)'          # PowerShell
+    - '\bgit\s+push\b.*\s\+[\w./:-]+'                       # force push by refspec (+main)
+    - '\bgit\s+clean\b.*\s(-[a-z]*f[a-z]*|--force)\b'       # deletes untracked files
+    - '\bgit\s+(checkout|restore)\b(?!.*--staged)(\s+\S+)*\s+\.(\s|$)'  # discards all changes
+    - '\bfind\b.*\s(-delete\b|-exec\s+rm\b)'
   # No reads or writes. ".env" also covers ".env.local", but not ".env.example".
   blockedPaths:
     - ".env"
@@ -93,6 +97,9 @@ firewall:
     - ".claude/settings.local.json"
     - ".agentguard"
     - "bin/agentguard-hook.mjs"
+    - "bin/agentguard-proxy.mjs"
+    - "dist/index.js"
+    - "dist/secrets"
     - "dist/audit"
     - "dist/firewall"
     - "dist/config"

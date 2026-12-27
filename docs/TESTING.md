@@ -44,6 +44,14 @@ $env:GITHUB_TOKEN        # ag_dummy_github_token - the agent never sees the real
 
 bash: `eval "$(node bin/agentguard-proxy.mjs env bash)"; echo $GITHUB_TOKEN`
 
+## Shortcut: check against real GitHub
+
+After step 2, this runs the proxy checks (steps 5 to 8) by itself and prints PASS or FAIL for each. Paste the `RESULT` lines into the pull request.
+
+```powershell
+npm run verify:live -- https://github.com/<you>/<private-repo-the-token-can-read>
+```
+
 ## 5. Secret injection
 
 ```powershell
